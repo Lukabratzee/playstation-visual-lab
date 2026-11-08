@@ -20,8 +20,8 @@
 - [x] Record status honestly in `docs/STATUS.md` with test logs and builds.
 
 ## P1 — Ground-truth catalogues and baseline
-- [ ] RPCS3 VSH launch and capture XMB, Waves, Canyon, Gaia, colour/day/night transitions.
-- [ ] PPSSPP XMB launch and enumerate all firmware Visual Player modes (names, order and controls).
+- [ ] RPCS3 VSH launch and capture XMB, Waves, Canyon, Gaia, colour/day/night transitions. (Procedure: `EMULATOR_RUNBOOK.md` section 6. Boot path confirmed in RPCS3's source: File > Boot VSH/XMB. Colour and time of day are recorded, not changed: the system clock is off limits.)
+- [ ] PPSSPP XMB launch and enumerate all firmware Visual Player modes (names, order and controls). (Procedure: `EMULATOR_RUNBOOK.md` section 8. Needs a `master` build and firmware 6.61 exactly.)
 - [ ] Version-stamp every reference capture; record audio-to-visual behaviour per mode.
 - [ ] Decide which independently researched assets/shader values can lawfully be used.
 

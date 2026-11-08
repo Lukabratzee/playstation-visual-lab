@@ -95,17 +95,40 @@ Found over SSH on 8 Nov 2026 (read-only inventory, plus the transfers below):
 - **Test audio:** `C:\Users\Luke\Documents\psvl-audio\` (3 WAV, 3 MP3 and `SHA256SUMS`; hashes verified identical to the Mac's).
 - **RPCS3:** `C:\Users\Luke\Documents\rpcs3-v0.0.18-12915-9afa9609_win64\rpcs3.exe`. The folder name is only the first version you downloaded; the in-app updater has since moved it to **0.0.39-18847** (25 Feb 2026), with the previous build in `rpcs3_old\`. Its `dev_flash` reports firmware **4.90** (`vsh.self` present) and `PS3UPDAT.PUP` sits alongside. The current release is 0.0.43-20573, so update in-app before capture work. Your consoles are on the "latest" firmware (number not yet read): record any difference in the manifest.
 - **PPSSPP:** not installed, and not staged (see the download-speed note in checklist E).
+- **Display and capture tools:** 2 monitors, primary 1920x1080 @ 60 Hz, 125% scaling. ffmpeg 9.0.2 has `ddagrab`, `gdigrab`, `dshow`, lossless FFV1, libx264 and NVENC.
+- **Claude Desktop:** **not found** on the PC (no installed package named Claude, no `%LOCALAPPDATA%\AnthropicClaude`). If it lives somewhere unusual, ignore this; otherwise it is the first thing you need (below).
+- **Prepared for the session:** `C:\Users\Luke\Documents\psvl-captures\` (outside git) with `rpcs3\`, `ppsspp\`, `native\`, `contact-sheets\`, `manifest.csv` (header only) and `RUNLOG.md`.
 
-Start the Claude session on the PC from a terminal on its desktop: `cd Documents\playstation-visual-lab`, run `claude`, then paste: *"Read docs/STATUS.md (section 'Resume on the Windows PC' and checklist E) and docs/WORK_HANDOFF.md, then continue. Do as much as you can before asking, ask before installing or updating anything, never commit firmware, captures or music, and end with a checklist of what only I can do."*
+**How the emulators get driven.** Playwright only drives *browsers*, so it cannot control RPCS3 or PPSSPP. The plan is **Claude Desktop with Computer use** on the PC, following `docs/EMULATOR_RUNBOOK.md`. The short version:
 
-First steps there:
+- Computer use is for the emulator windows only. Terminals and IDEs are click-only for it, so shell work (git, cargo, ffmpeg, file copies) goes through the session's own shell tool.
+- Computer-use screenshots are for *looking* (navigation, checking state). Measurement-grade frames come from the emulators' own capture: RPCS3 **F12** screenshot and **F11** recording, PPSSPP **Take Screenshot** and **File > Record > Record Display**; lossless `ffmpeg ddagrab` is the fallback. All were confirmed from the emulators' source or UI strings on 8 Nov 2026; the runbook marks what still needs checking on screen.
+- Boot paths: RPCS3 **File > Boot VSH/XMB**; PPSSPP **File > Load XMB (VSH)**, which **only works with firmware 6.61**.
+- The runbook lists what is pre-approved (RPCS3 in-app update, PPSSPP build download or build, files under `psvl-captures\`, emulator settings with old values logged) and what is not (drivers, any account or PlayStation Store, firmware from non-Sony sources, deleting user data, changing the system clock).
 
-1. Authenticate to GitHub once (`gh auth login -h github.com`, then `gh auth setup-git`) and `git fetch`.
-2. `cd native; cargo test --workspace`: expect 35 pass, with the 6 GPU tests running on the RTX. Then `cargo run --release -p psvl-app -- --frames 600 --source pulse` with `$env:WGPU_BACKEND="vulkan"` and again with `"dx12"`, and record the `psvl: ... summary ...` lines in this file.
-3. Update RPCS3, boot the PS3 VSH/XMB, and capture XMB idle plus each music visualiser using the `psvl-audio` stimuli, following `docs/REFERENCE_CAPTURE.md`. Captures stay outside the repo.
-4. Get a PPSSPP `master` build (checklist E), install PSP firmware 6.61, launch the XMB and enumerate the Visual Player modes.
+Start the session in **Claude Desktop on the PC** with the project folder `C:\Users\Luke\Documents\playstation-visual-lab` and paste: *"Read docs/EMULATOR_RUNBOOK.md and docs/STATUS.md (section 'Resume on the Windows PC'), then carry out the runbook. Use Computer use only for the emulator windows and your shell tool for everything else. Follow the runbook's approved and not-approved lists, time-box each goal, log to psvl-captures\RUNLOG.md, and finish with the hand-off checklist from STATUS.md."*
 
-Seeing and driving the emulator windows: Playwright only drives *browsers*, so it cannot control RPCS3 or PPSSPP. Options: the Claude desktop app's computer use, if it is enabled on the PC; or, from a terminal in the PC's desktop session, `ffmpeg -f gdigrab` (or `ddagrab`) for screenshots, PowerShell or AutoHotkey for keystrokes, plus the emulators' own screenshot and command-line features.
+## Remaining steps, in order
+
+| # | Step | Who | Specified in |
+|---|---|---|---|
+| 1 | Install Claude Desktop on the PC, sign in, turn on Computer use (Settings > This computer); run `gh auth login -h github.com`; put the PSP 6.61 update file on the PC | you | runbook section 1 |
+| 2 | Native app: `cargo test --workspace` and Vulkan / DX12 runs on the RTX | Claude (shell) | runbook section 7 |
+| 3 | RPCS3: update, boot the XMB, capture XMB idle, enumerate and capture the music visualisers | Claude (Computer use) | runbook section 6 |
+| 4 | PPSSPP: get a `master` build, install 6.61, XMB, Visual Player enumeration and captures | Claude (Computer use) | runbook section 8 |
+| 5 | Contact sheets, manifest rows with hashes, run log, this file updated with real results and blockers | Claude | runbook sections 9 and 10 |
+| 6 | Your hand-off checklist | you | below |
+| 7 | PS3 live capture (HD60 S+), then side-by-side with the emulator and the native app | you set it up, Claude compares | below, backlog |
+| 8 | Mac-side checklists A to C (app look, browser audio, system-audio spike) | you | above |
+| 9 | Native work that needs the captures: offscreen snapshot mode and diff harness, XMB fidelity comparison, file playback, system-audio adapter, Gaia, Canyon, PSP scenes | Claude | backlog |
+
+## Your hand-off checklist (after the emulator side is done)
+
+- [ ] **Eyeball the captures.** Open `psvl-captures\contact-sheets\` next to your real PS3 and PSP. For each effect say: same or different? Look at colour and hue, wave speed and amplitude, ribbon count and softness, particle density, and anything missing. Short notes or photos of the real screen are enough. Emulator frames are an extra reference, not the truth: where they disagree with your console, your console wins.
+- [ ] **Set up direct PS3 capture for me.** Recommended: plug the HD60 S+ into **this Windows PC** (USB 3.0), so one session can see the PS3, both emulators and the native app. PS3 to the HD60 S+ HDMI IN. Set the PS3 to 1080p output and note its HDMI "RGB Full Range" setting (it affects colour measurement). Check that `ffmpeg -f dshow -list_devices true -i dummy` lists the card (name *to verify*, probably "Game Capture HD60 S+"), then test with `ffmpeg -f dshow -video_size 1920x1080 -framerate 60 -i video="Game Capture HD60 S+" -frames:v 1 test.png` and tell the session "ready". If you keep it on the Mac instead, the Mac session does the same with `ffmpeg -f avfoundation` after you allow Camera access once.
+- [ ] **Numbers I still need:** your consoles' exact PS3 and PSP firmware versions, and which PS3 you will capture first.
+- [ ] **Match the colour.** Set your real PS3's XMB to a fixed colour matching what the session recorded for the emulator (or note "Original" plus the date and time).
+- [ ] Mac items A to C, if not done yet.
 
 ## Decisions taken this session
 
@@ -126,11 +149,11 @@ Seeing and driving the emulator windows: Playwright only drives *browsers*, so i
 
 ## Next-session backlog (ordered by what unblocks measurement)
 
-1. Reference captures (checklist D, E): nothing about fidelity can be measured without them.
+1. Reference captures: emulators via `docs/EMULATOR_RUNBOOK.md`, then the real PS3 through the HD60 S+ (hand-off checklist). Nothing about fidelity can be measured without them.
 2. Run checklist C; if the tap works, build `psvl-capture-macos` behind `AudioSource` with a lock-free ring buffer and a visible permission/disconnect/silence status.
 3. Native file playback: decode (symphonia) and output (cpal) feeding the same PCM bus; analysis-only vs audible stays two separate paths.
 4. Offscreen `--snapshot` mode (fixed-step frame N to PNG) on top of the headless render already tested, then the SSIM / CIELAB diff harness from `docs/REFERENCE_CAPTURE.md`.
-5. Windows validation on Vulkan and DX12; add GPU timestamp queries so headroom can be measured instead of vsync-bound FPS.
+5. Windows validation on Vulkan and DX12 is runbook section 7; still to do: GPU timestamp queries so headroom can be measured instead of vsync-bound FPS.
 6. Compare the XMB study against captures; replace approximations with measured values.
 7. `SpectrumFrame` onset/tempo, remaining `SceneSettings` fields, Gaia, Canyon, then PSP scenes after the Visual Player list is enumerated.
 8. Fix KI-1 only if the browser harness will keep being used.

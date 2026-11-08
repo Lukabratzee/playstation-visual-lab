@@ -24,7 +24,7 @@ The user owns **PS3 Fat, PS3 Slim, PSP-1000 and PSP-3000**. The user reports **s
 
 ### PSP: PPSSPP
 
-1. Choose a **development build supporting XMB** as directed by https://www.ppsspp.org/docs/getting-started/how-to-run-the-xmb/ . The documentation checked on 8 Nov 2026 says version 1.21 is not yet released. Current dev-build listing shows no macOS download for some revisions; follow https://github.com/hrydgard/ppsspp/wiki/build-instructions to build a documented Git revision when necessary.
+1. Choose a **development build supporting XMB** as directed by https://www.ppsspp.org/docs/getting-started/how-to-run-the-xmb/ . The documentation checked on 8 Nov 2026 says version 1.21 is not yet released. Current dev-build listing shows no macOS download for some revisions; follow https://github.com/hrydgard/ppsspp/wiki/build-instructions to build a documented Git revision when necessary. **Update (8 Nov 2026, checked via the GitHub API):** the `Build` workflow on `master` publishes downloadable artifacts (`Windows x64 build`, `Windows ARM64 build`, `macos-latest build`, Linux, iOS), so a source build is usually unnecessary; see `STATUS.md` checklist E for the download command.
 2. Install official PSP firmware 6.61 through PPSSPP's firmware UI. Official docs say to use `Settings > Tools > PSP Firmware > Launch XMB` or `File > Load XMB (VSH)` on desktop.
 3. Put an MP3 in the memory stick `/MUSIC` or `/PSP/MUSIC` folder. Enter Music -> Visual Player.
 4. Enumerate **every available Visual Player mode**, recording on-screen label (if any), cycle order, screenshots, 30-second video, firmware and exact control sequence. Record the ordinary PSP XMB background separately because it isn't the same as the Visual Player.

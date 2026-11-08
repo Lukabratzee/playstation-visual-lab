@@ -1,23 +1,116 @@
-# Project status — 8 November 2026
+# Project status: 8 November 2026 (session 1: Apple Silicon baseline + first native slice)
 
-## Tested in this preparation environment
+Baseline for every diff below: git tag `v0.3-snapshot` (the untouched v0.3 archive, zip sha256 `fb8981367c97810d567cd695849fce60a83a90cdd866adb18ed2d785c0ff678a`).
+Everything in "Done" was run in this session and has tool output behind it. Anything not in "Done" says what is missing.
 
-- v0.1 browser prototype retained without changes to its rendering or audio JavaScript.
-- `npm test`: PASS (4 of 4 unit tests).
-- `npm run check`: PASS (all listed JavaScript syntax checks).
-- `python3 -m py_compile tools/generate_reference_audio.py`: PASS.
-- `python3 tools/generate_reference_audio.py --output /tmp/psvl-test-signals`: PASS. Three original, stereo, 16-bit 44.1 kHz, 8-second WAV stimuli generated and inspected (silence, 75 BPM pulse, logarithmic frequency sweep).
-- Updated user decisions, reference capture guidance, first Work execution plan, read-only macOS preflight, capture metadata template and provenance boundaries.
-- v0.3: recorded PS3 Fat/Slim, PSP-1000/3000, user-confirmed **working PS3 HDMI -> Elgato** and PSP-3000 video-out cable. No console captures were performed by this project update.
+## Machine
 
-## Not performed here
+MacBook Pro `MacBookPro17,1`, Apple M1, 16 GiB, macOS 26.6.2 (arm64). Xcode CLT, Swift 6.4, git 2.54.0, Node v26.3.0, npm 11.16.0, Python 3.14.5, CMake 4.3.3, ffmpeg 8.1.1 (libmp3lame), Homebrew.
+Rust: `rustc 1.91.1 (ed61e7d7e 2025-11-07)`, `cargo 1.91.1`, host `aarch64-apple-darwin`, rustup `stable`. No tools were installed (all were already present); `cargo` downloaded the 329 locked crates into `~/.cargo` as usual. `native/target/` (git-ignored build output) is about 2 GB; `cargo clean` reclaims it.
 
-- No execution on an Apple Silicon Mac; Mac model and macOS version unknown.
-- No local file playback or system audio API verified on a Mac.
-- No physical PlayStation device attached during this project update. Console **models are known**; firmware versions and exact capture hardware interfaces remain unknown.
-- RPCS3 and PPSSPP XMB have not been run in this planning update.
-- Native Rust/wgpu binary has not been built. All browser visual studies are approximate, not console-verified.
+## Done
 
-## Next action
+### Browser baseline (v0.1, unchanged code)
 
-Run `docs/FIRST_WORK_SESSION.md` in Work mode with local user-approved access to the Mac and console hardware. Add actual test logs, filenames, capture hashes and backend information to this status page as work proceeds.
+- `npm test`: 4 of 4 pass. `npm run check`: exit 0.
+- `npm start`, opened in Chromium (Playwright): WebGL2 renderer `ANGLE (Apple, ANGLE Metal Renderer: Apple M1)`. All seven studies (PS3: XMB Waves, Gaia, Canyon; PSP: XMB Waves, Spectrum, Water Ripple, Particles) switch and render, HUD reads 60 FPS on each. Console: one `favicon.ico` 404, no JS or GLSL errors. Screenshots are in `../.playwright-mcp/` (outside the repo).
+- Local file path: the generated 8 s 75 BPM WAV loads, plays (`paused=false`) and `currentTime` advances in real time (3.11 s to 5.11 s across a 2 s wait). **Not verified:** that sound leaves the speakers exactly once, and that the visuals respond convincingly. Those need your ears and eyes (checklist B).
+- **KI-1, PSP Particles Study (v0.1 defect, recorded, not fixed).** Particles show flat horizontal edges from about 3 s after page load, and the field thins over time. Reproduce: `npm start`, PSP tab, Particles Study, wait 10 s. Cause, from reading `pspParticles` in `web/shaders.js` (not yet proven by a fix): each particle drifts `t*speed` cells in y, leaving the 3x3 cell neighbourhood of its home cell, so it is clipped at row boundaries. Not fixed because the browser is a throwaway harness (ADR-001) and the plan's baseline gate accepts recorded reproducible failures. The native XMB scene keeps every particle inside its own cell to avoid this pattern.
+
+### Native slice (`native/`, Rust workspace, 2,393 lines including tests)
+
+| Crate | Contents |
+|---|---|
+| `psvl-core` | `AnimationClock` (real-time, fixed-step, pause, reset, seed), `SceneSettings`, `FidelityMode`, `SpectrumFrame` |
+| `psvl-audio-core` | `AudioSource` interface, `SyntheticSource` (silence, tone, 75 BPM pulse, sweep: same maths as `tools/generate_reference_audio.py`), `Analyzer` (radix-2 FFT, Web Audio-style bands, RMS, silence flag) |
+| `psvl-scenes` | `Scene` trait, scene catalogue, `XmbWaves` WGSL study (labelled experimental) |
+| `psvl-app` | winit + wgpu + egui host, binary `psvl` |
+
+- **Pins** (`native/Cargo.lock`, 329 packages): wgpu 27.0.1 (wgpu-core 27.0.3, wgpu-hal 27.0.4), naga 27.0.3, winit 0.30.13, egui / egui-wgpu / egui-winit 0.33.3, bytemuck 1.25.2, pollster 1.0.1. `resolver = "3"` with `rust-version = "1.91"` made Cargo skip egui 0.37.0 (needs Rust 1.95).
+- **Tests:** `cargo test --workspace`: **35 pass, 0 fail** (4 CLI, 14 audio-core, 9 core, 2 WGSL validation/layout, 6 headless GPU). `cargo clippy --workspace --all-targets -- -D warnings` clean; `cargo fmt --check` clean.
+- **What the tests prove:**
+  - Native `pulse` and `sweep` signals match golden values taken from the real Python generator to 1e-9.
+  - The CPU uniform struct has exactly the byte layout the WGSL declares.
+  - Rendered on the M1 over Metal: frames are not blank, are **byte-identical** for the same clock/seed/audio, change with time, change with seed, and **Authentic mode ignores audio while Enhanced mode reacts**.
+- **Real windowed runs** (Metal, Apple M1, surface `Bgra8Unorm`, `AutoVsync`, 2560x1440 physical = 1280x720 logical at scale 2.0). Frame rate is vsync-bound at about 60, so it shows the app keeps up, not how much headroom exists.
+
+| Run | Frames | Avg FPS | Worst frame |
+|---|---|---|---|
+| debug build, pulse | 120 | 57.8 | 92.2 ms |
+| release, pulse | 600 | 59.7 | 42.9 ms |
+| release, audio off | 300 | 59.6 | 51.3 ms |
+| release, silence | 300 | 59.7 | 49.0 ms |
+| release, 440 Hz tone | 300 | 59.6 | 46.7 ms |
+| release, sweep | 300 | 59.7 | 50.1 ms |
+| release, authentic + fixed-step, pulse | 300 | 59.7 | 48.8 ms |
+| release, pulse (x2, worst-frame index added) | 300 | 59.7 / 59.6 | 44.7 ms at frame 2 / 55.0 ms at frame 1 |
+
+  The worst frame is always frame 1 or 2: a start-up hitch, not recurring stutter.
+- **Device loss, run for real:** `--debug-lose-device-at 100` calls `device.destroy()` on Metal. Log: one failed swapchain acquire, then `GPU device lost (Destroyed)`, rebuild of device + scene + egui renderer, `recovered on "Apple M1" / Metal`, and all 300 frames presented (`device_recoveries=1`, avg 59.4 FPS).
+  - **First attempt hung** (more than 64 MB of log lines): wgpu 27 only dispatches the lost-callback from `poll`, and my loop returned on the acquire error before polling. Fixed by polling every frame and capping consecutive surface failures (120) with a fatal error instead of a silent retry.
+- Release binary: 9.5 MB arm64 Mach-O (`native/target/release/psvl`).
+
+### Reference audio for the consoles (local, outside the repo)
+
+`../psvl-audio/`: `psvl_silence`, `psvl_75bpm_pulse`, `psvl_frequency_sweep` as 16-bit 44.1 kHz WAV (generated by `tools/generate_reference_audio.py`) and 320 kbps CBR 44.1 kHz MP3 (ffmpeg/libmp3lame), plus `SHA256SUMS`. The MP3s carry normal encoder delay/padding; quote the file hash in the capture manifest.
+
+## Attempted, not verified
+
+- **macOS system-audio capture spike** (`native/spikes/macos-audio-tap/`): Swift Core Audio process tap, global stereo, `.unmuted`, private aggregate device, analysis only, explicit teardown, packaged as an `.app` with `NSAudioCaptureUsageDescription`. **Compiled and signed (ad hoc), never run:** running it triggers macOS's System Audio Recording consent prompt, which needs you present (checklist C). No feasibility claim until that output exists.
+
+## Not done
+
+- **No emulator was run**, and **no console was captured.** Both need you (below). No effect is reported as authentic, and `references/manifest-template.csv` still holds only its two `EXAMPLE_NOT_CAPTURED` rows.
+- **Not exercised in the app** (code paths exist): fullscreen (F), Retina scale-factor change between displays, interactive resize, minimise. **I have not seen the egui panel**: I have no screen access, so its layout needs your eyes (checklist A).
+- **Genuine hardware GPU loss** (reason `Unknown`) goes through the same callback and recovery code as the `Destroyed` case tested above, but was not triggered.
+- **Windows / Vulkan / DX12:** code is portable (`WGPU_BACKEND` override, Vulkan+DX12 default on Windows) but never compiled or run there.
+- Native file playback and audible output, MP3/FLAC/AAC decoding, onset/tempo in `SpectrumFrame`, `SceneSettings` aspect/resolution/colour transform, Gaia, Canyon, all PSP scenes.
+
+## Waiting on you (checklist)
+
+**A. 2 minutes, native app.** `cd native && cargo run --release -p psvl-app -- --source pulse`. Check the panel looks right, waves animate, Space pauses, F goes fullscreen, H hides the panel, Authentic vs Enhanced changes whether audio moves the waves. A window opens on your screen.
+
+**B. 2 minutes, browser audio.** `npm start`, choose your own track: confirm sound comes out **once** and the visuals respond.
+
+**C. 1 minute, system-audio spike (permission prompt).** Start any audio, then `sh native/spikes/macos-audio-tap/build-and-run.sh run 10`. Allow *System Audio Recording* when asked. Paste back the `RESULT` / `VERDICT` lines. Exit codes: 0 audio observed, 3 only silence (nothing playing, or permission denied), 4 no buffers, 1 API error.
+
+**D. Console details and captures** (use `psvl-audio/` MP3s as stimuli; keep captures outside the repo; add metadata rows to a *copy* of `references/manifest-template.csv`):
+- *Answered by you:* Elgato **HD60 S+**; both PS3s on the latest system software; PSP-3000 cable is **component**. The HD60 S+ is HDMI-only, so **no PSP capture** with current gear: PPSSPP is the PSP reference (see `CONFIRMED_CAPTURE_HARDWARE.md`).
+- *Still needed:* exact PS3 and PSP firmware numbers (PS3: Settings > System Settings > System Information). Plug the HD60 S+ into this Mac: it was **not detected** (not on USB, not an AVFoundation device) when I checked.
+- *Live PS3 capture:* PS3 -> HD60 S+ -> Mac. I can grab frames straight from the capture device with `ffmpeg` (no OBS needed; macOS will ask once to allow Camera access for the app running me) or via OBS. You drive the PS3 menus and music player; I look at frames and say what to try next. Use the `psvl-audio/` MP3s as stimuli.
+
+**E. Emulators.**
+- *RPCS3:* official **macOS arm64 builds exist** (labelled experimental) per search results summarising rpcs3.net/download (the page itself returned HTTP 403 to my fetcher) and a GitHub tracking issue (April 2026) reporting tests on an M1 with macOS 26.3. **Not verified:** that the PS3 VSH/XMB boots on Apple Silicon. Recommendation: do this on your Windows PC (Vulkan), as you suggested. It needs PS3 firmware (`PS3UPDAT.PUP`) from your own console or Sony's official update page; I must not fetch or ship firmware.
+- *PPSSPP:* the XMB needs **1.21, still unreleased** per the project's own docs page today; its dev-builds page lists only a Linux AppImage, so Mac or Windows needs a source build. Say "go" and I will clone and build it on this Mac (CMake 4.3.3 is installed; allow tens of minutes and several GB), logging commit and prerequisites.
+
+**G. Which SSH host is the Windows PC?** `~/.ssh/config` has no label for it; `192.168.1.217` (user `luke`) timed out. Give me the alias or IP and Windows user name, and confirm OpenSSH Server is running there.
+
+**F. Windows PC.** Install Rust via rustup (MSVC toolchain, Visual Studio Build Tools), copy the repo (or `git clone` once it is pushed somewhere you choose), then `cd native`, `cargo test --workspace`, `cargo run --release -p psvl-app -- --source pulse`, and again with `WGPU_BACKEND=vulkan` and `WGPU_BACKEND=dx12`. Paste back the `psvl: backend=... summary ...` lines.
+
+## Decisions taken this session
+
+- App starts in **Enhanced** (`--mode authentic` for the no-reaction reference profile): nothing is verified against firmware, so "Authentic" would claim more than we know, and Enhanced lets audio visibly drive the scene. `psvl-core` itself still defaults to Authentic.
+- Surface format is **non-sRGB** so shader output is written as-is, like the browser canvas the studies were tuned in; colour management is revisited once captures exist.
+- No `rust-toolchain.toml`: pinning `1.91.1` would make rustup download a second toolchain next to your `stable`. `Cargo.lock` plus the toolchain line above is the pin.
+- Per-cell randomness in WGSL uses an integer PCG hash seeded from the clock, not `fract(sin())`, so the same seed gives the same sparkles on Metal, Vulkan and D3D12.
+- Hand-written FFT and CLI parser instead of dependencies.
+- Side effects outside the repo: `../psvl-audio/` (test stimuli) and `../.playwright-mcp/` (browser screenshots), plus the original zip left untouched.
+
+## Provenance (no third-party code or assets were copied)
+
+- `xmb_waves.wgsl` is a port of this project's own MIT-licensed GLSL study (`web/shaders.js`). No Sony, RPCS3, PPSSPP or xmb-web material was used.
+- PCG integer hash: Jarzynski & Olano, "Hash Functions for GPU Rendering", JCGT 9(3), 2020 (algorithm constants only).
+- Blackman window and dB mapping follow the W3C Web Audio `AnalyserNode` definition; band edges and smoothing come from this project's `web/audio.js`.
+- The Core Audio tap spike was written against the macOS SDK headers (`AudioHardwareTapping.h`, `CATapDescription.h`) and Apple's public API documentation; Apple's sample project was not copied.
+- Golden audio values come from this project's own `tools/generate_reference_audio.py`.
+
+## Next-session backlog (ordered by what unblocks measurement)
+
+1. Reference captures (checklist D, E): nothing about fidelity can be measured without them.
+2. Run checklist C; if the tap works, build `psvl-capture-macos` behind `AudioSource` with a lock-free ring buffer and a visible permission/disconnect/silence status.
+3. Native file playback: decode (symphonia) and output (cpal) feeding the same PCM bus; analysis-only vs audible stays two separate paths.
+4. Offscreen `--snapshot` mode (fixed-step frame N to PNG) on top of the headless render already tested, then the SSIM / CIELAB diff harness from `docs/REFERENCE_CAPTURE.md`.
+5. Windows validation on Vulkan and DX12; add GPU timestamp queries so headroom can be measured instead of vsync-bound FPS.
+6. Compare the XMB study against captures; replace approximations with measured values.
+7. `SpectrumFrame` onset/tempo, remaining `SceneSettings` fields, Gaia, Canyon, then PSP scenes after the Visual Player list is enumerated.
+8. Fix KI-1 only if the browser harness will keep being used.

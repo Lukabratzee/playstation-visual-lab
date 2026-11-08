@@ -1,0 +1,23 @@
+[package]
+name = "psvl-app"
+description = "winit + wgpu + egui host application (binary: psvl)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "psvl"
+path = "src/main.rs"
+
+[dependencies]
+psvl-core.workspace = true
+psvl-audio-core.workspace = true
+psvl-scenes.workspace = true
+egui = "0.33.3"
+egui-wgpu = "0.33.3"
+egui-winit = "0.33.3"
+wgpu = "27.0.1"
+winit = "0.30.13"
+pollster = "1.0.1"

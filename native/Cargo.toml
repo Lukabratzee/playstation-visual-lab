@@ -1,0 +1,22 @@
+# PlayStation Visual Lab - native workspace (ADR-001: Rust + wgpu + WGSL + egui).
+#
+# Crate layout follows docs/FIRST_WORK_SESSION.md: core / audio-core / scenes / app.
+# Package names carry a `psvl-` prefix because a crate called `core` would shadow
+# Rust's own `core`.
+[workspace]
+resolver = "3" # MSRV-aware: picks dependency versions that build on `rust-version`.
+members = ["crates/core", "crates/audio-core", "crates/scenes", "crates/app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+# Oldest toolchain we build on. The developer Mac currently has stable 1.91.1;
+# see docs/STATUS.md for the exact toolchain used for each recorded run.
+rust-version = "1.91"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+psvl-core = { path = "crates/core" }
+psvl-audio-core = { path = "crates/audio-core" }
+psvl-scenes = { path = "crates/scenes" }

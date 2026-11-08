@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>local.psvl.audio-tap-spike</string>
+  <key>CFBundleName</key><string>PSVL Audio Tap Spike</string>
+  <key>CFBundleExecutable</key><string>psvl-audio-tap-spike</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>0.1</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSMinimumSystemVersion</key><string>14.2</string>
+  <key>LSUIElement</key><true/>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>PlayStation Visual Lab analyses the sound your Mac is playing, on this computer only, to animate visuals. Audio is never recorded or sent anywhere.</string>
+</dict>
+</plist>

@@ -1,0 +1,11 @@
+[package]
+name = "psvl-audio-core"
+description = "Platform-neutral audio source interface, synthetic test signals and the PCM -> SpectrumFrame analyser"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+psvl-core.workspace = true

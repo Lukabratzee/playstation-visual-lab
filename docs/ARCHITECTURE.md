@@ -20,7 +20,9 @@ For the next Work session, keep the renderer backend testable on **Metal**, obta
 playstation-visual-lab/
   web/                      v0.1 experiment: WebGL2 + Web Audio
   docs/                     architecture, capture plan and handoff
-  native/                   PLANNED Rust workspace (not generated yet; session 1)
+  native/                   Rust workspace. Session 1 built core, audio-core, scenes and app
+                            (render lives inside scenes, ui inside app, until a second scene or
+                            host justifies splitting them). Everything else below is still planned.
     crates/
       core/                 settings, clocks, scene scheduling, original/enhanced mode
       render/               wgpu device, uniform buffers, render graphs, WGSL

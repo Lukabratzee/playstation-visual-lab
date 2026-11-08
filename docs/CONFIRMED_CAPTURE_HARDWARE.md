@@ -17,10 +17,16 @@
 3. **Cross-model checks:** Compare PS3 Fat and Slim under matching firmware/settings when possible. Use PSP-1000 to observe any firmware-dependent differences; record the display with a fixed camera if needed. Do not assume two consoles with different firmware produce identical output.
 4. **Emulator counterparts:** After an original capture exists, reproduce equivalent conditions in RPCS3 or an XMB-capable PPSSPP build. Treat emulator output as an additional reference, not more authoritative than the original device.
 
-## Unknown details (collect during Work; not blockers for scaffolding)
+## Answers recorded during session 1 (8 Nov 2026, user-reported)
 
-- Which PS3 model has already produced usable HDMI recordings, PS3 system-software versions, and exact Elgato model.
-- PSP-3000 cable output standard (composite versus component), capture input/adapter, PSP firmware version.
-- Mac capture compatibility (device input recognised, resolution/FPS and audio capture path).
+- Capture card: **Elgato HD60 S+** (HDMI in, USB 3.0 out).
+- PS3 Fat and Slim: both on the latest system software (exact version numbers still to be read from Settings > System Settings > System Information).
+- PSP-3000 cable: **component**. The HD60 S+ takes HDMI only, so the PSP-3000 cannot be captured with the current equipment (a component-to-HDMI converter would be needed). Decision: use PPSSPP with an XMB-capable build as the PSP reference; filmed observation of the PSP-1000/3000 stays optional.
+- Planned PS3 workflow: PS3 -> HD60 S+ -> the Mac. Frames are grabbed from the capture device while the user drives the PS3 menus and music player.
+
+## Still unknown (collect during Work; not blockers for scaffolding)
+
+- Exact PS3 and PSP firmware version numbers, and which PS3 model(s) produced usable HDMI recordings.
+- Mac capture compatibility: the HD60 S+ was not attached to the Mac when checked (absent from the USB and AVFoundation device lists), so resolution, frame rate, colour range and audio path are unmeasured.
 
 **Data hygiene:** Captures, console software, copyrighted music and extracted firmware shaders stay in user-controlled local folders outside the distributable repository. Record only metadata and content hashes in `references/manifest-template.csv`.

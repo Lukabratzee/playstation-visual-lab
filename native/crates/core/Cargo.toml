@@ -1,0 +1,8 @@
+[package]
+name = "psvl-core"
+description = "Animation clock, scene settings and the SpectrumFrame data contract shared by all crates"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true

@@ -22,6 +22,19 @@ npm test
 npm run check
 ```
 
+## Native app (session 1, Apple Silicon)
+
+A Rust + wgpu (Metal on macOS) + egui application in `native/`. It shows one independently authored XMB-wave **study** in WGSL (labelled experimental, not matched to firmware) and analyses built-in test signals. **Native file playback and system-audio capture are not implemented yet.** Needs Rust 1.91+ (`rustup`).
+
+```sh
+cd native
+cargo test --workspace                      # 35 tests; GPU tests need a Metal/Vulkan/DX12 adapter (PSVL_SKIP_GPU_TESTS=1 skips them)
+cargo run --release -p psvl-app -- --source pulse
+cargo run --release -p psvl-app -- --help   # --mode, --fixed-step, --seed, --frames, ...
+```
+
+Keys: `F` fullscreen, `Space` pause, `R` restart, `H` hide panel. `WGPU_BACKEND=metal|vulkan|dx12` forces a graphics backend. Measured results, known issues and what is waiting on you: `docs/STATUS.md`. The permission-gated macOS system-audio spike is in `native/spikes/macos-audio-tap/` (compiled, not yet run).
+
 ## What changed in the v0.3 handoff (8 Nov 2026)
 
 The v0.2 architecture remains in `docs/DECISIONS_V0.2.md`. Hardware confirmation is recorded in `docs/CONFIRMED_CAPTURE_HARDWARE.md`: PS3 Fat/Slim, PSP-1000/3000, **working Elgato HDMI capture from PS3** and a PSP-3000 video-out cable. Capture guidance and the Work prompt have been updated to use this equipment rather than assume that PS3 HDMI capture is unavailable. `docs/FIRST_WORK_SESSION.md` remains the ordered Work execution plan. **No new native binary, emulator run or original-console capture is included in v0.3**. The WebGL2 prototype is still v0.1.
@@ -52,6 +65,7 @@ The purpose is to validate the **audio -> shader parameters -> GPU output** path
 - `docs/DECISIONS_V0.2.md` — Confirmed platform and audio decisions.
 - `docs/CONFIRMED_CAPTURE_HARDWARE.md` — Exact PS3/PSP models, working PS3 capture path and capture priorities.
 - `docs/FIRST_WORK_SESSION.md` — Ordered Mac session tasks, gates and output contract.
+- `docs/STATUS.md` — What was actually run and measured, what is not verified, and the checklist of what is waiting on you.
 - `tools/macos-preflight.sh` — Read-only Mac environment inventory.
 - `tools/generate_reference_audio.py` — Generate original deterministic WAV test stimuli.
 - `references/manifest-template.csv` — Blank console capture metadata schema.

@@ -1,0 +1,3 @@
+source_type,platform,model,firmware,emulator_build,graphics_backend,effect_id,effect_label,capture_date_utc,audio_test_id,output_resolution,fps,colour_range,capture_method,settings_notes,sha256,confidence,local_capture_path
+EXAMPLE_NOT_CAPTURED,PS3,,,,,ps3-xmb-idle,,,silence,,,,,,,pending,
+EXAMPLE_NOT_CAPTURED,PSP,,,,,psp-visual-01,,,75bpm_pulse,,,,,,,pending,

@@ -1,0 +1,13 @@
+{
+  "name": "playstation-visual-lab",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Independent PS3 / PSP visualizer research and proof-of-concept",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test/*.test.mjs",
+    "check": "node --check web/app.js && node --check web/audio.js && node --check web/shaders.js && node --check server.mjs"
+  },
+  "engines": {"node": ">=20"}
+}

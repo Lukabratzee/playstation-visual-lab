@@ -1,0 +1,13 @@
+# Sensitive or large private console references and local binaries
+captures/
+reference-captures/
+*.PUP
+*.pbp
+*.PBP
+*.iso
+*.pkg
+*.mp3
+*.wav
+.DS_Store
+node_modules/
+target/

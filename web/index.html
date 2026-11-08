@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#090d17" />
+  <title>Visual Lab · PlayStation Visualiser Research</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <main class="app">
+    <section class="screen" id="screen" aria-label="Visualiser preview">
+      <canvas id="gl-canvas" aria-label="Animated visualiser" role="img"></canvas>
+      <div class="hud top-hud"><span class="hud-mark">◎</span><span>VISUAL LAB</span><span class="hud-divider">/</span><span id="hud-system">PS3</span><span class="hud-spacer"></span><span id="fps">— FPS</span></div>
+      <div class="scene-name"><div class="eyebrow" id="scene-kind">PLAYSTATION 3 · STUDY</div><h1 id="scene-title">XMB Waves</h1><p id="scene-description">A modern procedural study of the original flowing silk ribbons.</p></div>
+      <div class="screen-bottom"><span id="playback-status">No audio source · ambient animation</span><span class="screen-key">F <span>fullscreen</span></span></div>
+    </section>
+
+    <aside class="panel" aria-label="Visualiser controls">
+      <div class="panel-top"><div class="brand-icon">◉</div><div><div class="brand">PlayStation Visual Lab</div><div class="subbrand">Independent prototype · v0.1</div></div></div>
+
+      <div class="panel-scroll">
+        <div class="section-title">VISUALISER LIBRARY <span>7 studies</span></div>
+        <div class="tabs" role="tablist" aria-label="Select console">
+          <button type="button" id="tab-ps3" class="active" aria-selected="true">PS3</button>
+          <button type="button" id="tab-psp" aria-selected="false">PSP</button>
+        </div>
+        <div id="scene-list" class="scene-list" aria-label="Available visualiser studies"></div>
+
+        <div class="section-title spaced">AUDIO SOURCE</div>
+        <label class="file-drop" for="audio-file"><span class="file-icon">♫</span><span><strong>Choose a music file</strong><small>MP3, WAV, FLAC* or other browser formats</small></span></label>
+        <input id="audio-file" type="file" accept="audio/*" hidden />
+        <div class="transport"><button id="play-pause" disabled type="button" aria-label="Play or pause">▶</button><div class="transport-info"><div id="track-name">No track loaded</div><div class="time-label"><span id="time-current">0:00</span><span id="time-total">0:00</span></div><input type="range" min="0" max="1000" value="0" id="progress" aria-label="Track position" /></div></div>
+        <audio id="audio-player" preload="metadata"></audio>
+        <div class="input-buttons"><button type="button" id="mic-btn">◎ Microphone</button><button type="button" id="share-btn">▣ Tab / screen audio</button></div>
+        <p class="note" id="audio-note">Local files play through your normal speakers. Microphone / screen audio is analysed without being echoed.</p>
+
+        <div class="section-title spaced">EFFECT SETTINGS</div>
+        <div class="setting"><div class="setting-label"><label for="reactive">Music reactivity</label><output for="reactive" id="reactive-value">40%</output></div><input type="range" id="reactive" min="0" max="100" value="40" /></div>
+        <div class="setting"><div class="setting-label"><label for="intensity">Effect intensity</label><output for="intensity" id="intensity-value">75%</output></div><input type="range" id="intensity" min="10" max="100" value="75" /></div>
+        <div class="setting"><div class="setting-label"><label for="hue">Colour shift</label><output for="hue" id="hue-value">0°</output></div><input type="range" id="hue" min="-180" max="180" value="0" /></div>
+        <div class="mode-row"><label class="toggle"><input id="demo" type="checkbox" /><span class="switch"></span><span>Demo audio pulse</span></label><span class="muted-small">testing only</span></div>
+        <div class="mode-row"><label class="toggle"><input id="authentic" type="checkbox" checked /><span class="switch"></span><span>Preserve original-style motion</span></label></div>
+      </div>
+      <footer class="panel-footer"><button type="button" id="fullscreen">⛶ &nbsp; Fullscreen visualiser</button><div class="footnote">Original procedural studies, not firmware-derived or pixel-accurate. No Sony assets included.</div></footer>
+    </aside>
+  </main>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

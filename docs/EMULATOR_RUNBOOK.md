@@ -58,11 +58,34 @@ R4. **Boot the XMB:** **File > Boot VSH/XMB** *(source: RPCS3 `bootVSHAct`, enab
 R5. **Make it comparable.** In the XMB open Settings > Theme Settings > Color Settings (*verify*) and note the setting. On a real PS3 the "Original" wave colour follows month and time of day, so record the host date and time and the colour setting for every capture, and prefer one fixed colour on both emulator and console (the user sets the console later). Do not change the system clock.
 R6. **XMB idle capture.** Wait 10 s, then:
 - 10 screenshots with **F12**, 3 s apart (default "Screenshot" shortcut *(source)*). They save as `screenshot_<date>_<time>.png` in `screenshots\` beside `rpcs3.exe` *(source)* and come from the emulated output, not the window.
-- One 30 s recording with **F11** (default "Start/Stop Recording" *(source)*), saved under `recordings\` *(verify)*. The recorder defaults are poor for measurement: 30 fps, 1280x720, 4 Mbps MPEG-4 *(source: `recording_config.h`)*. Close RPCS3 first, then edit `config\recording.yml` (it already exists): Framerate 60, Width and Height equal to the RPCS3 resolution, Video Bitrate at the 60 Mbps maximum, and a better codec if `rpcs3.exe --codecs` lists one (*verify*: may need `--stdout`). Keep the recorder config in the notes.
+- One 30 s recording with **F11** (default "Start/Stop Recording" *(source)*). It saves as `recordings\recording_<date>.mp4` (confirmed 9 Nov 2026). The recorder defaults are poor for measurement: 30 fps, 1280x720, 4 Mbps MPEG-4 *(source: `recording_config.h`)*.
+  - Close RPCS3 first: it reads `config\recording.yml` **only at start-up**.
+  - On 0.0.43 the file **must be nested** (confirmed 9 Nov 2026). A flat file is silently ignored. Working settings:
+
+    ```yaml
+    Video:
+      Framerate: 60
+      Width: 1920
+      Height: 1080
+      AVPixelFormat: 0
+      Video Codec: mpeg4
+      AVCodecID: 12
+      Video Bitrate: 60000000
+      Max B-Frames: 2
+      Group of Pictures Size: 12
+    Audio:
+      Audio Codec: "aac"
+      AVCodecID: 86018
+      Audio Bitrate: 192000
+    ```
+
+  - The bundled encoders are only ffv1, h263, mjpeg and mpeg4; the FFV1 combinations failed (see `docs/STATUS.md`).
+  - Expect some dropped frames. Take F12 stills and F11 recordings in **separate** passes.
 - If the recorder fails: lossless `ffmpeg` capture (section 9).
 
 R7. **Music visualisers.**
-- Make the stimuli visible to the XMB: first try an emulated USB drive (Manage > Virtual File System > `/dev_usb000`, MP3s in a `MUSIC` folder), else the internal HDD music folder (`dev_hdd0\music`). Both folders already exist, under the RPCS3 folder (default paths). Copy the three MP3s from `Documents\psvl-audio\`. *verify which route the XMB accepts.*
+- **Result on 9 Nov 2026 (RPCS3 0.0.43-20574): no route works.** The XMB never lists `dev_usb000` as a USB device, even with MP3s in `MUSIC\`. "Search for Media Servers" reports "An Ethernet cable is not connected", because the VSH has no emulated NIC (MAC "-"), even with RPCS3 network set to Connected. `dev_hdd0\music` needs an XMB import from one of those two. Re-test only on a newer RPCS3 build; otherwise use the real PS3.
+- Original plan, kept for re-testing: first try an emulated USB drive (Manage > Virtual File System > `/dev_usb000`, MP3s in a `MUSIC` folder), else the internal HDD music folder (`dev_hdd0\music`). Copy the three MP3s from `Documents\psvl-audio\`. On a **real PS3**, `node tools/dlna_test_server.mjs` serves the same MP3s over the LAN (XMB > Music > Search for Media Servers > "psvl test tones").
 - XMB > Music > play a stimulus > find the visualiser control (*verify*). Enumerate every visualiser reachable: name, order, the button that cycles. The docs expect Waves, Canyon and Gaia; record what is actually there.
 - For each visualiser and each stimulus (`silence`, `75bpm_pulse`, `frequency_sweep`): wait 5 s, 5 screenshots (F12), one 30 s recording (F11).
 - If the XMB cannot play music in RPCS3 (an experimental area), log it as a blocker with evidence and capture what is reachable.

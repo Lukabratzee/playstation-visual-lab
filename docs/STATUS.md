@@ -1,4 +1,59 @@
-# Project status: 8 November 2026 (session 1: Apple Silicon baseline + first native slice)
+# Project status: 9 November 2026 (session 2: Windows PC, emulators; session 1 below)
+
+## Session 2 (9 Nov 2026, Windows PC `DESKTOP-VS1DELP`, Claude Code in Claude Desktop)
+
+Full timestamped log: `Documents\psvl-captures\RUNLOG.md` (outside git). Captures, manifest and contact sheets are in `Documents\psvl-captures\` too. Nothing from there is committed.
+
+**How the emulators were driven.** This session had **no desktop computer-use tools**, so it used the runbook appendix route: PowerShell drives the windows (Win32 focus plus key events), and .NET window-region screenshots are used for looking only. All capture data comes from the emulators' own capture features.
+
+### Done (run, with output)
+
+- **Native app on Windows** (RTX PRO 4500 Blackwell, driver 596.36):
+  - `cargo test --workspace`: **35 passed, 0 failed**, including the 6 headless GPU tests on the RTX.
+  - Release windowed runs with `--frames 600 --source pulse`, 1280x720, Bgra8Unorm, AutoVsync:
+
+    | Backend | Avg FPS | Worst frame | Device recoveries |
+    |---|---|---|---|
+    | Vulkan | 238.8 | 6.4 ms @ frame 43 | 0 |
+    | DX12 | 239.2 | 8.6 ms @ frame 1 | 0 |
+
+    About 240 is the primary display's refresh rate (vsync-bound), not headroom.
+- **RPCS3 updated in place** to **0.0.43-20574-8183f6e3**: the official `rpcs3-binaries-win` 7z, sha256 verified, extracted over the existing install at the user's request.
+  - `config\` and `GuiConfigs\` were backed up first to `psvl-captures\rpcs3\backup-20261109\`. The archive overlaps only program files, themes, test ELFs and the stock `gamecontrollerdb.txt`. `rpcs3_old\` was not touched.
+  - Capture settings (old values in RUNLOG): 1920x1080, scale 100, VSync on, Record With Overlays off, trophy popups off.
+- **PS3 XMB boots** in RPCS3 (Vulkan, about 60 FPS) via `rpcs3.exe <dev_flash>\vsh\module\vsh.self`. The first boot on a new build spends about 25 minutes precompiling shaders and PPU modules (one-time, cached).
+  - Theme, Colour, Background and Font are all **Original**. The wave shows November's bronze/brown.
+- **XMB idle reference captures (RPCS3):**
+  - 15 F12 stills: lossless PNG, 1920x1080, RPCS3's own output.
+  - One 30 s F11 recording: MPEG-4, 1080p60.
+  - Contact sheet `contact-sheets\ps3-xmb-idle_rpcs3-0.0.43-20574.png`, and 17 manifest rows with SHA-256 (`confidence = unverified-vs-hardware`).
+- **PPSSPP** master **`bf11170ed407`** (9 Nov 2026), from the official buildbot (`builds.ppsspp.org`, no GitHub login needed). It's in `Documents\psvl-emulators\ppsspp-bf11170ed407\`, portable, with its own `memstick\`. PSP model 1 (PSP-2000/3000), rendering 1x.
+- **`tools/dlna_test_server.mjs`**: a Node DLNA media server with no dependencies. It serves the psvl MP3s read-only to a PS3 (XMB > Music > Search for Media Servers). Discovery, Browse and Range GET were verified from this PC. RPCS3 can't use it (see blockers), but a **real PS3 can**, which avoids needing a USB stick.
+
+### Blockers and findings
+
+- **RPCS3: music visualisers not reachable.** The XMB in 0.0.43-20574 has no music source.
+  - The Music and Photo columns never list a USB device, even with MP3s in `dev_usb000\MUSIC`.
+  - "Search for Media Servers" says "An Ethernet cable is not connected". The network status list shows **MAC Address "-"**: there is no emulated NIC for the VSH, even with RPCS3 network set to Connected.
+  - `RPCS3.log` counts unimplemented `sys_storage_*`, `sys_usbd_*` and `sys_net_*` calls.
+  - Evidence screenshots (looking only) are in `psvl-captures\rpcs3\blocker-evidence\`.
+  - **The PS3 visualisers need the real console** (HD60 S+), or a later RPCS3.
+- **RPCS3 recorder.** This build reads `config\recording.yml` only at start-up, as **nested `Video:` / `Audio:` sections** (`rpcs3/Emu/Io/recording_config.h`). The old flat file is silently ignored (you get 720p30 at about 2 Mbps).
+  - Bundled encoders: ffv1, h263, mjpeg, mpeg4 (video); aac, ac3, pcm_s16le (audio). The FFV1 combinations failed (container and audio constraints, details in RUNLOG).
+  - **Working: mpeg4 at 1920x1080, 60 fps, 60 Mbps target**. It drops frames: about 6% when used alone, about 19% while F12 stills are taken at the same time. Motion analysis should therefore use the stills' timestamps or a real-console capture.
+- **Displays differ from the runbook.** DISPLAY1 is 5120x1440 @ 240 Hz (primary, 100%), DISPLAY2 is 2560x1440 @ **30 Hz** (125%), DISPLAY3 is 1080x1920 portrait @ 60 Hz.
+  - Desktop grabs on DISPLAY2 hold only 30 unique frames/s. The one ddagrab clip taken there is labelled not motion-grade.
+  - ddagrab `output_idx`: 0 = DISPLAY1, 1 = DISPLAY2, 2 = DISPLAY3.
+- `gh` token on the PC is invalid. The repo has a GitHub `origin` only, but the user also has a local Gitea server.
+- GPU: about 28 GB of the 32 GB VRAM is held by the user's local AI model. RPCS3 adds about 0.6 GB; the native app and PPSSPP need far less. GPU time, not VRAM, is the thing to watch if the model is busy during a capture.
+
+### Not done yet
+
+- **PPSSPP XMB and Visual Player:** waiting for PSP firmware 6.61 (the user is downloading it from Sony).
+
+---
+
+# Session 1: 8 November 2026 (Apple Silicon baseline + first native slice)
 
 Baseline for every diff below: git tag `v0.3-snapshot` (the untouched v0.3 archive, zip sha256 `fb8981367c97810d567cd695849fce60a83a90cdd866adb18ed2d785c0ff678a`).
 Everything in "Done" was run in this session and has tool output behind it. Anything not in "Done" says what is missing.

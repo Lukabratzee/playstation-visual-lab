@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node server.mjs",
     "test": "node --test test/*.test.mjs",
-    "check": "node --check web/app.js && node --check web/audio.js && node --check web/shaders.js && node --check server.mjs"
+    "check": "node --check web/app.js && node --check web/audio.js && node --check web/shaders.js && node --check server.mjs && node --check tools/dlna_test_server.mjs"
   },
   "engines": {"node": ">=20"}
 }

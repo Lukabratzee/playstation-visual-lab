@@ -68,6 +68,7 @@ The purpose is to validate the **audio -> shader parameters -> GPU output** path
 - `docs/STATUS.md` — What was actually run and measured, what is not verified, and the checklist of what is waiting on you.
 - `tools/macos-preflight.sh` — Read-only Mac environment inventory.
 - `tools/generate_reference_audio.py` — Generate original deterministic WAV test stimuli.
+- `tools/dlna_test_server.mjs` — Serve the test stimuli to a PS3 over the LAN (XMB > Music > Search for Media Servers). `node tools/dlna_test_server.mjs`.
 - `references/manifest-template.csv` — Blank console capture metadata schema.
 
 ## Licences and provenance

@@ -27,24 +27,33 @@ Full timestamped log: `Documents\psvl-captures\RUNLOG.md` (outside git). Capture
   - 15 F12 stills: lossless PNG, 1920x1080, RPCS3's own output.
   - One 30 s F11 recording: MPEG-4, 1080p60.
   - Contact sheet `contact-sheets\ps3-xmb-idle_rpcs3-0.0.43-20574.png`, and 17 manifest rows with SHA-256 (`confidence = unverified-vs-hardware`).
+- **PS3 music visualisers work in RPCS3** (Visual Player). Route:
+  1. Copy audio into `dev_hdd0\music\`.
+  2. Remove `dev_hdd0\mms\` so the XMB rebuilds its media database at boot. Accept "The database on the system storage will be rebuilt" with PS, then OK. This is from RPCS3 issue #18601.
+  3. In XMB > Music, play a track. Triangle opens the panel; its "Visual Player" entry has the shortcut Square.
+  - **Square cycles exactly three: Canyon -> Gaia -> Waves -> Canyon.** Waves is the default at playback start.
+    - Canyon's palette varies a lot: white, pale, teal, green with sky, even purple.
+    - Gaia is a roughly 30 s animation: black space, then the Earth rises from the bottom edge, then a rotating close-up with sun glint and city lights.
+  - **Captured:** each visualiser with each psvl stimulus (silence, frequency sweep, 75 BPM pulse) and with one real track (the user's own "Dark & Long", not committed). Each set has 5 F12 stills, then a separate 30 s F11 recording; Gaia also has 5 stills after its recording.
+  - The stimuli are bit-exact 24x loops of the 8 s MP3s (`psvl-audio\looped-193s\`, with SHA256SUMS), so a single play covers all three modes.
+  - 93 manifest rows. Contact sheets: one per visualiser (rows = silence / sweep / pulse) and one for the real track.
 - **PPSSPP** master **`bf11170ed407`** (9 Nov 2026), from the official buildbot (`builds.ppsspp.org`, no GitHub login needed). It's in `Documents\psvl-emulators\ppsspp-bf11170ed407\`, portable, with its own `memstick\`. PSP model 1 (PSP-2000/3000), rendering 1x.
 - **`tools/dlna_test_server.mjs`**: a Node DLNA media server with no dependencies. It serves the psvl MP3s read-only to a PS3 (XMB > Music > Search for Media Servers). Discovery, Browse and Range GET were verified from this PC. RPCS3 can't use it (see blockers), but a **real PS3 can**, which avoids needing a USB stick.
 
 ### Blockers and findings
 
-- **RPCS3: music visualisers not reachable.** The XMB in 0.0.43-20574 has no music source.
-  - The Music and Photo columns never list a USB device, even with MP3s in `dev_usb000\MUSIC`.
-  - "Search for Media Servers" says "An Ethernet cable is not connected". The network status list shows **MAC Address "-"**: there is no emulated NIC for the VSH, even with RPCS3 network set to Connected.
-  - `RPCS3.log` counts unimplemented `sys_storage_*`, `sys_usbd_*` and `sys_net_*` calls.
-  - Evidence screenshots (looking only) are in `psvl-captures\rpcs3\blocker-evidence\`.
-  - **The PS3 visualisers need the real console** (HD60 S+), or a later RPCS3.
+- **RPCS3 music sources (correction).** An earlier entry in this session wrongly called the visualisers blocked. Only the USB and network routes fail:
+  - The XMB never lists `dev_usb000` as a USB device.
+  - "Search for Media Servers" says "An Ethernet cable is not connected" (MAC Address "-": no emulated NIC for the VSH).
+  - The HDD route with a DB rebuild works (above). The evidence is still in `psvl-captures\rpcs3\blocker-evidence\`.
+- **Driving the music player blind:** a 60 ms key hold for Square was sometimes dropped, so one take was mislabelled (renamed; the user caught it). 150 ms works. The Repeat icon's states look identical, which is why looped stimuli were used instead. The emulated PS3 rebooted itself once (22:26), cause unknown.
 - **RPCS3 recorder.** This build reads `config\recording.yml` only at start-up, as **nested `Video:` / `Audio:` sections** (`rpcs3/Emu/Io/recording_config.h`). The old flat file is silently ignored (you get 720p30 at about 2 Mbps).
   - Bundled encoders: ffv1, h263, mjpeg, mpeg4 (video); aac, ac3, pcm_s16le (audio). The FFV1 combinations failed (container and audio constraints, details in RUNLOG).
   - **Working: mpeg4 at 1920x1080, 60 fps, 60 Mbps target**. It drops frames: about 6% when used alone, about 19% while F12 stills are taken at the same time. Motion analysis should therefore use the stills' timestamps or a real-console capture.
 - **Displays differ from the runbook.** DISPLAY1 is 5120x1440 @ 240 Hz (primary, 100%), DISPLAY2 is 2560x1440 @ **30 Hz** (125%), DISPLAY3 is 1080x1920 portrait @ 60 Hz.
   - Desktop grabs on DISPLAY2 hold only 30 unique frames/s. The one ddagrab clip taken there is labelled not motion-grade.
   - ddagrab `output_idx`: 0 = DISPLAY1, 1 = DISPLAY2, 2 = DISPLAY3.
-- `gh` token on the PC is invalid. The repo has a GitHub `origin` only, but the user also has a local Gitea server.
+- `gh` token on the PC is invalid, so GitHub `origin` was not pushed. The branches are pushed to the user's Gitea instead: remote `gitea` = `http://192.168.1.111:3000/lukabratzee/playstation-visual-lab.git` (`main`, `session-1-native`, `session-2-emulators`, tag `v0.3-snapshot`).
 - GPU: about 28 GB of the 32 GB VRAM is held by the user's local AI model. RPCS3 adds about 0.6 GB; the native app and PPSSPP need far less. GPU time, not VRAM, is the thing to watch if the model is busy during a capture.
 
 ### Not done yet

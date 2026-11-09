@@ -84,7 +84,13 @@ R6. **XMB idle capture.** Wait 10 s, then:
 - If the recorder fails: lossless `ffmpeg` capture (section 9).
 
 R7. **Music visualisers.**
-- **Result on 9 Nov 2026 (RPCS3 0.0.43-20574): no route works.** The XMB never lists `dev_usb000` as a USB device, even with MP3s in `MUSIC\`. "Search for Media Servers" reports "An Ethernet cable is not connected", because the VSH has no emulated NIC (MAC "-"), even with RPCS3 network set to Connected. `dev_hdd0\music` needs an XMB import from one of those two. Re-test only on a newer RPCS3 build; otherwise use the real PS3.
+- **Result on 9 Nov 2026 (RPCS3 0.0.43-20574): use the HDD route.**
+  1. With RPCS3 closed, copy the audio into `dev_hdd0\music\`. MP3 and AAC m4a both work.
+  2. Move `dev_hdd0\mms\` aside: back it up, don't just delete it.
+  3. Boot the XMB and accept "The database on the system storage will be rebuilt" (PS button, then OK).
+  4. XMB > Music shows albums by tag. Play a track. Triangle opens the panel; "Visual Player" has the shortcut Square, which cycles **Canyon -> Gaia -> Waves**.
+  - Use looped stimuli (`ffmpeg -stream_loop 23 -i x.mp3 -c copy x_x24.mp3`, 193 s) so one play covers all three modes. Hold keys for at least 150 ms.
+  - The USB route (``dev_usb000`` is never listed) and DLNA ("An Ethernet cable is not connected", no VSH NIC) do **not** work.
 - Original plan, kept for re-testing: first try an emulated USB drive (Manage > Virtual File System > `/dev_usb000`, MP3s in a `MUSIC` folder), else the internal HDD music folder (`dev_hdd0\music`). Copy the three MP3s from `Documents\psvl-audio\`. On a **real PS3**, `node tools/dlna_test_server.mjs` serves the same MP3s over the LAN (XMB > Music > Search for Media Servers > "psvl test tones").
 - XMB > Music > play a stimulus > find the visualiser control (*verify*). Enumerate every visualiser reachable: name, order, the button that cycles. The docs expect Waves, Canyon and Gaia; record what is actually there.
 - For each visualiser and each stimulus (`silence`, `75bpm_pulse`, `frequency_sweep`): wait 5 s, 5 screenshots (F12), one 30 s recording (F11).

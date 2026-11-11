@@ -58,7 +58,7 @@ Full timestamped log: `Documents\psvl-captures\RUNLOG.md` (outside git). Capture
 
 ### Not done yet
 
-- **PPSSPP XMB and Visual Player:** waiting for PSP firmware 6.61 (the user is downloading it from Sony).
+- **PPSSPP (11 Nov):** PSP 6.61 downloaded with the user's approval from Sony's update server (MD5 6be8878f475ac5b1a499b95ab2f7d301, matching the hash in the URL) and installed via Settings > Tools > PSP Firmware > Install PSP firmware update. The PSP XMB boots. **Idle captured**: 10 PNG 480x272 stills plus a lossless FFV1 recording at 59.94 fps with no drops (``ScreenshotMode=1``, ``ScreenshotsAsPNG=True``). Visual Player (Triangle panel, Square) offers 8 visualisers + OFF + RANDOM (order in RUNLOG). **Still to do:** per-mode captures with each stimulus and the real track, manifest rows, contact sheets.
 
 ---
 

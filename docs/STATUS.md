@@ -56,9 +56,26 @@ Full timestamped log: `Documents\psvl-captures\RUNLOG.md` (outside git). Capture
 - `gh` token on the PC is invalid, so GitHub `origin` was not pushed. The branches are pushed to the user's Gitea instead: remote `gitea` = `http://192.168.1.111:3000/lukabratzee/playstation-visual-lab.git` (`main`, `session-1-native`, `session-2-emulators`, tag `v0.3-snapshot`).
 - GPU: about 28 GB of the 32 GB VRAM is held by the user's local AI model. RPCS3 adds about 0.6 GB; the native app and PPSSPP need far less. GPU time, not VRAM, is the thing to watch if the model is busy during a capture.
 
+### PSP (PPSSPP), 11 Nov
+
+- **Firmware 6.61:** downloaded with the user's approval from Sony's update server. MD5 `6be8878f475ac5b1a499b95ab2f7d301` matches the hash in Sony's URL. Installed via Settings > Tools > PSP Firmware > Install PSP firmware update; opening the PBP as a game does not install it. The PSP XMB boots.
+- **Capture path:**
+  - Stills: Debug > Take screenshot, with `ScreenshotMode = 1` (GameImage) and `ScreenshotsAsPNG = True`. That gives PNG at the native 480x272.
+  - Recordings: File > Record > Record display, which writes **lossless FFV1 BGRA at 59.94 fps with no dropped frames**. The video has no audio.
+- **Idle:** 10 stills and a 30 s recording.
+- **Visual Player:** play a Memory Stick track, open the Triangle panel, choose "Visual Player" (shortcut Square). It opens a picker strip: **OFF, 1 wave (the tile is blue, but it draws in the theme colour), 2 dot-matrix spectrum, 3 particle nebula, 4 oscilloscope, 5 bars, 6 green with a light curl, 7 brown paper texture, RANDOM.**
+  - The picker opens on the current mode, which carries over between tracks.
+  - Left stops at OFF without wrapping, so selection is "Left x9, then Right x N".
+  - The PSP shows no names; the names above are descriptive.
+- **Captured:** all 7 modes with silence, sweep and pulse. Each set has 5 stills and a separate 30 s recording.
+  - The stimuli are bit-exact 60x loops (`psvl-audio\looped-482s\`).
+  - Contact sheets: one per mode (rows = silence / sweep / pulse), plus an overview and an idle sheet.
+  - 137 PSP manifest rows; the manifest now has 247 rows in total.
+- **Not captured on PSP:** the real-music track (it's on the memory stick: "Dark & Long" is track 1) and RANDOM.
+
 ### Not done yet
 
-- **PPSSPP (11 Nov):** PSP 6.61 downloaded with the user's approval from Sony's update server (MD5 6be8878f475ac5b1a499b95ab2f7d301, matching the hash in the URL) and installed via Settings > Tools > PSP Firmware > Install PSP firmware update. The PSP XMB boots. **Idle captured**: 10 PNG 480x272 stills plus a lossless FFV1 recording at 59.94 fps with no drops (``ScreenshotMode=1``, ``ScreenshotsAsPNG=True``). Visual Player (Triangle panel, Square) offers 8 visualisers + OFF + RANDOM (order in RUNLOG). **Still to do:** per-mode captures with each stimulus and the real track, manifest rows, contact sheets.
+- Comparison against the real consoles (hand-off checklist below). The PSP-3000's component output can't go through the HD60 S+, so PPSSPP stays the PSP reference for now.
 
 ---
 

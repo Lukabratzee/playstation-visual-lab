@@ -47,7 +47,7 @@ Full timestamped log: `Documents\psvl-captures\RUNLOG.md` (outside git). Capture
   - "Search for Media Servers" says "An Ethernet cable is not connected" (MAC Address "-": no emulated NIC for the VSH).
   - The HDD route with a DB rebuild works (above). The evidence is still in `psvl-captures\rpcs3\blocker-evidence\`.
 - **Driving the music player blind:** a 60 ms key hold for Square was sometimes dropped, so one take was mislabelled (renamed; the user caught it). 150 ms works. The Repeat icon's states look identical, which is why looped stimuli were used instead. The emulated PS3 rebooted itself once (22:26), cause unknown.
-- **RPCS3 recorder.** This build reads `config\recording.yml` only at start-up, as **nested `Video:` / `Audio:` sections** (`rpcs3/Emu/Io/recording_config.h`). The old flat file is silently ignored (you get 720p30 at about 2 Mbps).
+- **RPCS3 recorder** (superseded in part by the 12 Nov accuracy pass below: the frame loss is a design flaw in the recorder, not load). This build reads `config\recording.yml` only at start-up, as **nested `Video:` / `Audio:` sections** (`rpcs3/Emu/Io/recording_config.h`). The old flat file is silently ignored (you get 720p30 at about 2 Mbps).
   - Bundled encoders: ffv1, h263, mjpeg, mpeg4 (video); aac, ac3, pcm_s16le (audio). The FFV1 combinations failed (container and audio constraints, details in RUNLOG).
   - **Working: mpeg4 at 1920x1080, 60 fps, 60 Mbps target**. It drops frames: about 6% when used alone, about 19% while F12 stills are taken at the same time. Motion analysis should therefore use the stills' timestamps or a real-console capture.
 - **Displays differ from the runbook.** DISPLAY1 is 5120x1440 @ 240 Hz (primary, 100%), DISPLAY2 is 2560x1440 @ **30 Hz** (125%), DISPLAY3 is 1080x1920 portrait @ 60 Hz.
@@ -87,11 +87,39 @@ Full timestamped log: `Documents\psvl-captures\RUNLOG.md` (outside git). Capture
 - **Manifest:** 354 rows in total.
 - On 12 Nov the PC had two monitors: a 2560x1440 primary and a portrait 1080x1920. RPCS3 ran with its window off-screen and was steered by F12 look-frames, which don't depend on the window.
 
+### Accuracy pass, 12 Nov (day): source review, recorder fix, colours
+
+Full notes: [`EMULATOR_ACCURACY.md`](EMULATOR_ACCURACY.md). Everything below was run; emulator output is still `unverified-vs-hardware`.
+
+- **Source read at the build commits** (checkouts in `Documents\psvl-emulators\src\`, outside the repo; nothing copied in).
+- **RPCS3 had been ignoring part of my settings.** `config.yml` was in a 2023 format and this build silently drops keys it no longer knows. The log's "Used configuration" shows what really ran on 9-12 Nov: VSync **off** (not on, as earlier notes said), default shader mode, NTSC vblank fix off. Manifest notes corrected.
+- **Accuracy profile `acc1`** now applied with the right key names: 59.94 Hz vblank, single-threaded shader recompiler, ultra shader precision, strict rendering, accurate SPU floats, all PPU accuracy flags, tighter sleep timers. Controlled restarts showed it does **not** change how the visualisers look; it is the documented baseline from here on.
+- **Why PS3 recordings lost frames (the "10-25% dropped").** RPCS3's recorder rounds each frame's wall-clock time onto a 60-per-second grid and discards a frame whose slot is taken. Depending on a timing phase it keeps every frame or exactly every other one, and a short emulator stall can flip it mid-take. The emulator itself delivers frames evenly (its log shows 16-17 ms spacing). A window on the 30 Hz main screen makes it worse.
+  - Method now: window off-screen, each 30 s take checked from its timestamps, up to five takes, best kept. `psvl-captures\rpcs3\recording-stats_acc1.txt` lists every kept take.
+- **PS3 visualisers re-captured with `acc1`** (file tag `_acc1`): Waves, Canyon, Gaia x silence, pulse, sweep, "Dark & Long", "Dark & Long (-6 dB)". Each set has 5 or 10 stills and a 30 s recording.
+  - 12 of 15 recordings lose 0-2 frames out of about 1,812. The other three: Gaia on the sweep 176 lost, Canyon on silence 139, Canyon on the sweep 12.
+  - Extras: a normal-music set on a second track ("Alberto Balsalm", Waves and Gaia; captured by mistake when the album moved on, kept and labelled), Waves on a 320 kbps **MP3** copy of "Dark & Long", and a fresh 10-still + 30 s idle XMB set.
+- **MP3 audio is fine.** The sweep as recorded through RPCS3 matches the test file on a spectrogram, loop for loop. The MP3 copy of the music track plays and drives Waves like the AAC original.
+- **Canyon is a loop of about a dozen scenes (about 155 s), and it has a second, soft pastel look.** A 235 s recording of each exists. What switches between crisp and pastel is not understood (details and the disproved rule are in the accuracy notes). Earlier pastel sets are kept as `acc1-washed` and `acc1-startedOnCanyon`.
+- **PS3 theme colours, without touching the PC clock:**
+  - The XMB's own Settings > Theme Settings > Colour has **12 fixed colours** plus "Original": silver, gold, light green, pink, green, violet, teal, blue, purple, amber, brown, red. Three stills of each (`acc1-colour01..12`).
+  - RPCS3's `Console time offset (s)` shifts the emulated clock. With Colour = Original: stills at 00:30, 03:00, 06:00, 09:00, 12:00, 15:00, 17:00 and 21:00 on 12 Nov (brightness by time of day: near black at night), and on the 20th of each other month at 13:00 (month colour).
+  - **"Original" does not reuse the 12 fixed colours.** Its monthly colours are softer and different (January khaki, March taupe, May slate, September peach, December rose, for example). Contact sheets: `ps3-xmb-idle_..._acc1_time-of-day_12nov.png`, `..._month-colours_20th-1300.png`, `..._theme-colours-01-12.png`.
+- **PSP re-captured with PPSSPP's accurate path** (file tag `_acc1`): software renderer ("slow, accurate" in PPSSPP's own UI), interpreter CPU, no function replacements, no anisotropic filtering. It shows the PSP's real 16-bit colour steps, which the Vulkan captures smooth away (30 distinct levels against 71 in the same patch of the idle gradient). Recordings stay lossless and frame-exact.
+  - PPSSPP ran at half speed on the 30 Hz main screen (its vsync follows the monitor) and at full speed on the 60 Hz side monitor, so it runs there.
+  - **Captured:** idle XMB (10 stills, 30.8 s), all 7 Visual Player modes x silence, pulse, sweep, "Dark & Long" and "Dark & Long (-6 dB)" (5 stills and a recording each), plus modes 2 and 5 on the MP3 copy. Every set checked against its picker snapshot (track and mode).
+  - Recordings hold about 1,845 frames (30.8 s of PSP time) for modes 1, 2, 4, 5; mode 3 about 1,620-1,660 (it runs at about 90%); mode 7 was re-recorded with 75 s takes (about 1,890 frames) because it runs at about 42%.
+  - **PSP theme colours:** Settings > Theme Settings > Color has "By Month" plus **34 fixed colours**; the last 12 are the monthly set, in the same order as the PS3's 12. Two stills of each (`acc1-colour01..34`). The PSP has no clock offset in PPSSPP, so time-of-day was not varied.
+  - Contact sheets: `psp-vis-all_..._acc1-software_rows-...png`, `psp-xmb-idle_..._acc1-software_theme-colours-01-34.png`.
+- **The 30 Hz main screen is behind most of the capture trouble:** it halves PPSSPP's speed and worsens RPCS3's recorder. Keep emulator windows off it (off-screen or on the 60 Hz monitor); the captured picture is the emulated one either way.
+- **Manifest:** 994 rows, every file hashed. `psvl-captures\RUNLOG.md` has the timeline.
+
 ### Still open (not coverable from the emulators here)
 
 - **Real consoles.** The emulators are a reference, not the truth. PS3 through the HD60 S+ is the main missing source. The PSP-3000's component output can't go through the HD60 S+, so PPSSPP stays the PSP reference for now.
-- **PS3 colour and time-of-day variants** need the clock changed, which is off limits on the PC. Use the real PS3 or a deliberate decision.
-- **PS3 motion timing:** RPCS3's recorder drops about 10-25% of frames. Measure motion from a real PS3 capture or from frame-timed analysis.
+- **PS3 colour variants on hardware.** Captured in RPCS3 on 12 Nov (fixed colours, months, times of day). Still to check on the real PS3: which day of the month the colour changes, and the hours at which brightness changes.
+- **Canyon: crisp or pastel.** What switches between its two looks is not understood, and whether the pastel look is real is unknown. Needs the real PS3 (see `EMULATOR_ACCURACY.md`).
+- **PS3 motion timing:** 12 of the 15 `acc1` visualiser recordings are full-rate (0-2 frames lost in 30 s), but RPCS3 itself stalls for about 120 ms a few times a minute and its recorder stamps frames by wall clock. Frame-exact motion still needs the real PS3 or a patched recorder.
 - **PSP audio/video sync:** PPSSPP's display recording has no audio; "Record audio" exists if needed.
 - **Silence-to-music transition** (section A.4) not captured.
 - **RSX/GE instrumentation** (A.5) not done.

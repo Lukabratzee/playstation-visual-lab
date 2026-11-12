@@ -66,9 +66,11 @@ The purpose is to validate the **audio -> shader parameters -> GPU output** path
 - `docs/CONFIRMED_CAPTURE_HARDWARE.md` — Exact PS3/PSP models, working PS3 capture path and capture priorities.
 - `docs/FIRST_WORK_SESSION.md` — Ordered Mac session tasks, gates and output contract.
 - `docs/STATUS.md` — What was actually run and measured, what is not verified, and the checklist of what is waiting on you.
+- `docs/EMULATOR_ACCURACY.md` — What RPCS3 and PPSSPP actually do (read from their source), the accuracy profiles used, why RPCS3 recordings lose frames, and what is still not understood about Canyon.
 - `tools/macos-preflight.sh` — Read-only Mac environment inventory.
 - `tools/generate_reference_audio.py` — Generate original deterministic WAV test stimuli.
 - `tools/dlna_test_server.mjs` — Serve the test stimuli to a PS3 over the LAN (XMB > Music > Search for Media Servers). `node tools/dlna_test_server.mjs`.
+- `tools/emulator-capture/` — The PowerShell scripts that drove RPCS3 and PPSSPP for the Session 2 captures (kept as a record of the method; paths are specific to that PC).
 - `references/manifest-template.csv` — Blank console capture metadata schema.
 
 ## Licences and provenance

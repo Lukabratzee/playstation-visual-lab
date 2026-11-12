@@ -98,6 +98,18 @@ R7. **Music visualisers.**
 
 R8. Save the last 200 lines of `RPCS3.log` and the final settings into `psvl-captures\rpcs3\`, then verify every file (section 9).
 
+
+## 6a. What Session 2 learned (read before capturing again)
+
+Details and source references: [`EMULATOR_ACCURACY.md`](EMULATOR_ACCURACY.md).
+
+- **Keep emulator windows off the 30 Hz main screen.** It halves PPSSPP's speed (vsync) and worsens RPCS3's recorder. Put RPCS3 off-screen (it is driven with F12 look-frames) and PPSSPP on the 60 Hz side monitor. The captured picture is the emulated image whatever the window does.
+- **RPCS3 settings:** use the `acc1` profile (`psvl-captures\rpcs3\backup-20261112\config_acc1.yml`). Check the log's "Used configuration" (`log\RPCS3.log`): this build silently ignores old-format keys in `config.yml`.
+- **RPCS3 recordings must be checked.** The F11 recorder can silently keep only every other frame. Check each take's frame timestamps and retake (the session's `r3cap.ps1` did up to five and kept the best).
+- **PS3 player facts:** the last visualiser is remembered across restarts (confirm the first look-frame is Waves); Square cycles Waves, Canyon, Gaia; L1 restarts the track; SELECT shows elapsed time; the "database will be rebuilt" prompt at every boot is normal and picks up new files in `dev_hdd0\music`; the emulated PS3 switches itself off after about 78 idle minutes.
+- **Colours without touching the PC clock:** XMB Settings > Theme Settings > Colour for the 12 fixed colours; RPCS3 `System > Console time offset (s)` for other months and times of day. On the PSP the colour is a stored setting (Settings > Theme Settings).
+- **PPSSPP settings:** `acc1` = software renderer, interpreter, function replacements off, anisotropy off (`psvl-captures\ppsspp\backup-20261112\ppsspp_acc1.ini`).
+
 ## 7. Native app on Windows (shell only)
 
 1. `cd native`, `cargo test --workspace`: expect **35 pass**, with the 6 GPU tests running on the RTX (they fail loudly if no adapter is found).

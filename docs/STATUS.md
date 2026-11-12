@@ -70,12 +70,33 @@ Full timestamped log: `Documents\psvl-captures\RUNLOG.md` (outside git). Capture
 - **Captured:** all 7 modes with silence, sweep and pulse. Each set has 5 stills and a separate 30 s recording.
   - The stimuli are bit-exact 60x loops (`psvl-audio\looped-482s\`).
   - Contact sheets: one per mode (rows = silence / sweep / pulse), plus an overview and an idle sheet.
-  - 137 PSP manifest rows; the manifest now has 247 rows in total.
-- **Not captured on PSP:** the real-music track (it's on the memory stick: "Dark & Long" is track 1) and RANDOM.
+### Test matrix coverage (`REFERENCE_CAPTURE.md` section B), 12 Nov
 
-### Not done yet
+| Run | PS3 (RPCS3: Waves, Canyon, Gaia) | PSP (PPSSPP: modes 1-7) |
+|---|---|---|
+| Idle XMB background | done | done |
+| A silence | done | done |
+| B 75 BPM pulse | done | done |
+| C frequency sweep | done | done |
+| D normal music ("Dark & Long", the user's own track) | done | done |
+| E the same track 6 dB quieter | done | done |
 
-- Comparison against the real consoles (hand-off checklist below). The PSP-3000's component output can't go through the HD60 S+, so PPSSPP stays the PSP reference for now.
+- **E source:** made with `ffmpeg volume=-6dB` and re-encoded as AAC 256k. Measured mean -18.4 dB against the original's -12.4 dB. On the PSP it only played once remuxed to the `mp42` brand; the `M4A ` brand was silently ignored. Hashes are in `psvl-audio\user-music-gain\SHA256SUMS`. Not committed.
+- **Gain response is visible:** PSP bars, oscilloscope and dot spectrum are clearly lower at -6 dB; PS3 Waves highlights and Canyon ridges are lower. **Gaia's camera path differs between runs**, so it can't be compared frame-for-frame on gain.
+- **Contact sheets:** `psp-vis-all_..._music-gain_cols-D03-D05-E03-E05.png` and `ps3-vis-all_..._music-gain_cols-D-E.png`.
+- **Manifest:** 354 rows in total.
+- On 12 Nov the PC had two monitors: a 2560x1440 primary and a portrait 1080x1920. RPCS3 ran with its window off-screen and was steered by F12 look-frames, which don't depend on the window.
+
+### Still open (not coverable from the emulators here)
+
+- **Real consoles.** The emulators are a reference, not the truth. PS3 through the HD60 S+ is the main missing source. The PSP-3000's component output can't go through the HD60 S+, so PPSSPP stays the PSP reference for now.
+- **PS3 colour and time-of-day variants** need the clock changed, which is off limits on the PC. Use the real PS3 or a deliberate decision.
+- **PS3 motion timing:** RPCS3's recorder drops about 10-25% of frames. Measure motion from a real PS3 capture or from frame-timed analysis.
+- **PSP audio/video sync:** PPSSPP's display recording has no audio; "Record audio" exists if needed.
+- **Silence-to-music transition** (section A.4) not captured.
+- **RSX/GE instrumentation** (A.5) not done.
+- **PSP RANDOM** not captured (it picks among the 7).
+- **Older PSP firmware** not tried.
 
 ---
 

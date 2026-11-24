@@ -1,111 +1,223 @@
-// PS3 Gaia — analytic 3D Earth in space with procedural continents, swirling clouds,
-// crisp cyan-white atmospheric rim scattering, ocean sun glint, night-side city lights, and orbital camera.
+// PS3 Gaia ("Planetary Earth") — 3D perspective ray-traced Earth using NASA Blue Marble surface,
+// dense 2048x1024 MODIS cyclone/marine cloud cover, ocean specular mask, and DMSP city lights.
+// Tuned directly against the 1920x1080 RPCS3 Gaia reference stills (`still01`, `still05`, `still09`).
 
-fn sphere_fbm(n: vec3<f32>) -> f32 {
-    // Tri-planar blend of 2D fbm on the unit sphere to avoid polar seams.
-    let a = fbm(n.xy * 3.2 + vec2<f32>(1.7, 3.1));
-    let b = fbm(n.yz * 3.2 + vec2<f32>(5.3, 2.4));
-    let c = fbm(n.zx * 3.2 + vec2<f32>(8.1, 4.9));
-    let w = abs(n);
-    let wn = w / (w.x + w.y + w.z + 1e-4);
-    return a * wn.z + b * wn.x + c * wn.y;
+@group(0) @binding(1) var t_day: texture_2d<f32>;
+@group(0) @binding(2) var t_masks: texture_2d<f32>;
+@group(0) @binding(3) var s_earth: sampler;
+
+const PI: f32 = 3.14159265359;
+const TAU: f32 = 6.28318530718;
+
+fn rot_x(v: vec3<f32>, a: f32) -> vec3<f32> {
+    let c = cos(a);
+    let s = sin(a);
+    return vec3<f32>(v.x, v.y * c - v.z * s, v.y * s + v.z * c);
+}
+
+fn sphere_uv(n: vec3<f32>, lon_offset: f32) -> vec2<f32> {
+    let lon = atan2(n.x, n.z);
+    let lat_v = acos(clamp(n.y, -1.0, 1.0)) / PI;
+    let u_coord = fract(0.5 + lon / TAU + lon_offset);
+    return vec2<f32>(u_coord, clamp(lat_v, 0.001, 0.999));
+}
+
+fn intersect_sphere(ro: vec3<f32>, rd: vec3<f32>, radius: f32) -> vec2<f32> {
+    let b = dot(ro, rd);
+    let c = dot(ro, ro) - radius * radius;
+    let h = b * b - c;
+    if (h < 0.0) {
+        return vec2<f32>(-1.0, -1.0);
+    }
+    let s = sqrt(h);
+    return vec2<f32>(-b - s, -b + s);
+}
+
+fn sample_cloud_density(n: vec3<f32>, cloud_lon: f32) -> f32 {
+    let uv = sphere_uv(n, cloud_lon);
+    let raw_c = textureSampleLevel(t_masks, s_earth, uv, 0.0).r;
+    // Subtle sub-texel wisp sharpening while preserving the real photographic MODIS cloud streets.
+    let lat_scale = max(sqrt(max(1.0 - n.y * n.y, 0.04)), 0.2);
+    let fine = fbm(vec2<f32>(uv.x * 520.0 * lat_scale, uv.y * 260.0));
+    return clamp(pow(raw_c, 0.92) * (0.86 + 0.28 * fine), 0.0, 1.0);
+}
+
+fn aces_raw(x: vec3<f32>) -> vec3<f32> {
+    let a = 2.51;
+    let b = 0.03;
+    let c = 2.43;
+    let d = 0.59;
+    let e = 0.14;
+    return (x * (a * x + b)) / (x * (c * x + d) + e);
+}
+
+fn aces_tonemap(x: vec3<f32>) -> vec3<f32> {
+    // White-point normalised so intense sun-glint & sunlit limb blow out cleanly to pure white (1.0),
+    // matching RPCS3 `still01.png` instead of capping at ~0.86 grey.
+    return clamp(aces_raw(max(x, vec3<f32>(0.0))) / aces_raw(vec3<f32>(3.0)), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
 @fragment
 fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let aspect = u.resolution.x / u.resolution.y;
     let uv = vec2<f32>(frag.x / u.resolution.x, 1.0 - frag.y / u.resolution.y);
-    let p = vec2<f32>((uv.x - 0.5) * 2.0 * aspect, (uv.y - 0.5) * 2.0);
+    let ndc = vec2<f32>((uv.x - 0.5) * 2.0 * aspect, (uv.y - 0.5) * 2.0);
+
     let t = u.time;
     let react = u.reactivity;
-    let pulse = u.audio.x * react;
+    let bass = u.audio.x * react;
+    let high = u.audio.z * react;
 
-    // Deep space background + subtle starfield.
-    var col = vec3<f32>(0.004, 0.006, 0.012);
-    let star_grid = uv * vec2<f32>(140.0, 80.0);
+    // 96-second orbital choreography modelled directly on RPCS3 Gaia captures:
+    // Close-orbit sweep across the Eastern Pacific cyclone & Americas (`still01`, `still05`),
+    // gliding across the day/night terminator, then pulling out to a distant sunlit marble and back.
+    let cycle = (t / 96.0) * TAU;
+    let pull_out = smoothstep(0.58, 0.96, 0.5 - 0.5 * cos(cycle));
+    let cam_dist = mix(1.50, 3.25, pull_out);
+
+    // Off-center framing: dark space on the left/bottom-left, curved electric-cyan limb sweeping across,
+    // and the right edge plunging across the terminator into darkness.
+    let ro = vec3<f32>(-0.24, -0.10, cam_dist);
+    let aim_x = mix(-0.12, -0.35, pull_out) + 0.08 * sin(cycle);
+    let aim_y = mix(0.06, 0.18, pull_out) - 0.06 * cos(cycle);
+    let aim_pt = vec3<f32>(aim_x, aim_y, 0.0);
+    let fwd = normalize(aim_pt - ro);
+    let world_up = normalize(vec3<f32>(0.06, 1.0, 0.0));
+    let right = normalize(cross(fwd, world_up));
+    let up = cross(right, fwd);
+    let focal = 1.72;
+    let rd = normalize(fwd * focal + right * ndc.x + up * ndc.y);
+
+    // Pinpoint starfield in pitch-black space.
+    var col = vec3<f32>(0.0008, 0.0012, 0.0020);
+    let star_grid = uv * vec2<f32>(240.0, 135.0);
     let s_cell = vec2<i32>(floor(star_grid));
     let s_f = fract(star_grid);
-    let s_r = rand2(s_cell, 31u);
-    if (s_r > 0.986) {
-        let s_pos = vec2<f32>(0.2 + 0.6 * rand2(s_cell, 32u), 0.2 + 0.6 * rand2(s_cell, 33u));
+    let s_r = rand2(s_cell, 71u);
+    if (s_r > 0.992) {
+        let s_pos = vec2<f32>(0.2 + 0.6 * rand2(s_cell, 72u), 0.2 + 0.6 * rand2(s_cell, 73u));
         let sd = length(s_f - s_pos);
-        let tw = 0.65 + 0.35 * sin(t * (1.0 + s_r * 3.0) + s_r * 40.0);
-        col += vec3<f32>(0.85, 0.92, 1.0) * exp(-sd * sd * 180.0) * tw * 0.7;
+        let mag = 0.20 + 0.80 * rand2(s_cell, 74u);
+        col += vec3<f32>(0.84, 0.90, 1.0) * exp(-sd * sd * 260.0) * mag * 0.42;
     }
 
-    // Slow orbital camera choreography (mirrors Gaia's ~30s sweeping arcs).
-    let cam_phase = t * 0.14;
-    let center = vec2<f32>(0.28 * sin(cam_phase * 0.7), -0.14 * cos(cam_phase * 0.5));
-    let radius = 0.76 + 0.14 * sin(cam_phase * 0.42);
-    let rel = (p - center) / radius;
-    let r2 = dot(rel, rel);
+    // Grazing side-to-back sun angle (~85..112 deg from camera):
+    // Lights the left/lower-left limb & blazes off the ocean via Schlick Fresnel (`still01.png`),
+    // while casting a dramatic twilight terminator so the right side falls into deep night (`still05.png`)!
+    let sun_az = -1.42 - 0.36 * sin(cycle * 0.5);
+    let sun_el = -0.30 + 0.22 * cos(cycle * 0.5);
+    let sun_dir = normalize(vec3<f32>(sin(sun_az), sun_el, cos(sun_az)));
 
-    // Directional sun slowly orbiting.
-    let sun_ang = 0.65 + t * 0.05;
-    let sun_dir = normalize(vec3<f32>(cos(sun_ang), 0.28, sin(sun_ang) + 0.35));
+    // Place North-East Pacific cyclone & North/Central America directly in view at start (`still01` / `still09`).
+    let tilt = 0.28;
+    let surf_lon = 0.31 - t * 0.0034;
+    let cloud_lon = 0.16 - t * 0.0046;
 
-    // Outer atmospheric halo around the limb.
-    let dist_from_edge = sqrt(max(r2, 0.0)) - 1.0;
-    if (dist_from_edge > 0.0) {
-        let halo_n = normalize(vec3<f32>(rel, 0.0));
-        let sun_side = smoothstep(-0.35, 0.85, dot(halo_n, sun_dir));
-        let halo = exp(-dist_from_edge * 18.0) * (0.28 + 0.72 * sun_side);
-        col += vec3<f32>(0.36, 0.76, 1.0) * halo * (0.85 + pulse * 0.35);
-    }
+    let hit = intersect_sphere(ro, rd, 1.0);
+    let atmo_hit = intersect_sphere(ro, rd, 1.042);
 
-    if (r2 < 1.0) {
-        let z = sqrt(1.0 - r2);
-        let n = normalize(vec3<f32>(rel.x, rel.y, z));
+    if (hit.x > 0.0) {
+        let pos = ro + rd * hit.x;
+        let n_world = normalize(pos);
+        let view_dir = -rd;
+        let ndv = max(dot(n_world, view_dir), 0.0);
+        let ndl = dot(n_world, sun_dir);
 
-        // Rotate planet around Y axis.
-        let spin = t * 0.075;
-        let cs = cos(spin);
-        let sn = sin(spin);
-        let nr = vec3<f32>(n.x * cs - n.z * sn, n.y, n.x * sn + n.z * cs);
+        let n_geo = rot_x(n_world, tilt);
+        let uv_surf = sphere_uv(n_geo, surf_lon);
+        let day_tex = textureSampleLevel(t_day, s_earth, uv_surf, 0.0).rgb;
+        let masks = textureSampleLevel(t_masks, s_earth, uv_surf, 0.0).rgb;
+        let water_mask = smoothstep(0.18, 0.65, masks.g);
+        let city_mask = masks.b;
 
-        // Continents vs ocean.
-        let land_val = sphere_fbm(nr * 1.15);
-        let land_mask = smoothstep(0.49, 0.53, land_val);
-        let ocean = mix(vec3<f32>(0.02, 0.09, 0.24), vec3<f32>(0.05, 0.22, 0.42), sphere_fbm(nr * 2.0));
-        let land_low = vec3<f32>(0.14, 0.28, 0.14);
-        let land_high = vec3<f32>(0.48, 0.42, 0.32);
-        let land = mix(land_low, land_high, smoothstep(0.53, 0.76, land_val));
-        let polar = smoothstep(0.76, 0.90, abs(nr.y));
-        var surface = mix(ocean, land, land_mask);
-        surface = mix(surface, vec3<f32>(0.88, 0.92, 0.96), polar);
+        // Grade NASA Blue Marble to PS3 Gaia's deep midnight-Prussian ocean & moody sepia-olive land.
+        let luma_day = dot(day_tex, vec3<f32>(0.299, 0.587, 0.114));
+        let land_col = mix(vec3<f32>(luma_day), day_tex, 0.50) * vec3<f32>(0.72, 0.64, 0.60) * 0.68;
+        let ocean_col = mix(vec3<f32>(0.004, 0.020, 0.052), vec3<f32>(0.016, 0.082, 0.155), clamp(day_tex.b * 1.5, 0.0, 1.0));
+        let albedo = mix(land_col, ocean_col, water_mask);
 
-        // Swirling cloud layer rotating slightly faster than the surface.
-        let c_spin = t * 0.095;
-        let ccs = cos(c_spin);
-        let csn = sin(c_spin);
-        let nc = vec3<f32>(n.x * ccs - n.z * csn, n.y, n.x * csn + n.z * ccs);
-        let cloud_noise = sphere_fbm(nc * 1.85 + vec3<f32>(0.4, 0.0, 0.7));
-        let clouds = smoothstep(0.48, 0.72, cloud_noise);
-        surface = mix(surface, vec3<f32>(0.94, 0.96, 0.99), clouds * 0.78);
+        // Cast cloud shadow onto the ocean & land below.
+        let sun_geo = rot_x(sun_dir, tilt);
+        let shadow_n = normalize(n_geo + sun_geo * 0.009);
+        let cloud_shadow = sample_cloud_density(shadow_n, cloud_lon);
+        let shadow_factor = 1.0 - cloud_shadow * 0.80;
 
-        // Lighting: diffuse terminator + ocean specular glint.
-        let ndl = dot(n, sun_dir);
-        let day = smoothstep(-0.12, 0.32, ndl);
-        let view_dir = vec3<f32>(0.0, 0.0, 1.0);
+        // Elevated 3D parallax cloud shell + internal directional cloud relief.
+        let cloud_hit = intersect_sphere(ro, rd, 1.004);
+        let n_cloud_w = normalize(ro + rd * max(cloud_hit.x, hit.x));
+        let n_cloud_geo = rot_x(n_cloud_w, tilt);
+        let clouds = sample_cloud_density(n_cloud_geo, cloud_lon);
+        let cloud_sun_ahead = sample_cloud_density(normalize(n_cloud_geo + sun_geo * 0.003), cloud_lon);
+        let cloud_relief = clamp(1.0 - max(cloud_sun_ahead - clouds, 0.0) * 1.4, 0.48, 1.16);
+
+        let day_lit = smoothstep(-0.08, 0.48, ndl);
+        let twilight = exp(-pow((ndl - 0.03) * 4.4, 2.0));
+
+        // Smooth glassy ocean reflection amplified by Schlick Fresnel at grazing angles,
+        // naturally carved into dramatic shimmering patches by the dense MODIS clouds & cast shadows!
         let half_v = normalize(sun_dir + view_dir);
-        let spec = pow(max(dot(n, half_v), 0.0), 42.0) * (1.0 - land_mask) * (1.0 - clouds * 0.85) * day;
+        let ndh = max(dot(n_world, half_v), 0.0);
+        let vdh = max(dot(view_dir, half_v), 0.0);
+        let fresnel_water = 0.04 + 0.96 * pow(1.0 - vdh, 4.0);
+        // Smooth ocean swell variation so open-water reflection has organic shimmer rather than a flat disc.
+        let swell = 0.55 + 0.90 * smoothstep(0.32, 0.72, fbm(uv_surf * vec2<f32>(140.0, 70.0) + vec2<f32>(t * 0.03, 0.0)));
+        let spec_core = pow(ndh, 130.0) * 14.0 * swell;
+        let spec_sheen = pow(ndh, 36.0) * 0.65 * swell;
+        let sun_glint = (spec_core + spec_sheen)
+            * fresnel_water
+            * water_mask
+            * shadow_factor
+            * (1.0 - clouds * 0.92)
+            * smoothstep(-0.02, 0.22, ndl);
 
-        // Night-side city lights on land masses.
-        let night = smoothstep(0.08, -0.22, ndl);
-        let city_n = sphere_fbm(nr * 6.5);
-        let cities = smoothstep(0.62, 0.74, city_n) * land_mask * (1.0 - clouds * 0.6) * night;
+        var planet = albedo * (0.001 + day_lit * shadow_factor * 1.30);
+        planet += vec3<f32>(1.0, 0.88, 0.85) * sun_glint * (1.0 + bass * 0.35);
 
-        // Crisp cyan-white Fresnel atmospheric rim.
-        let fresnel = pow(1.0 - max(n.z, 0.0), 3.2);
-        let rim = vec3<f32>(0.42, 0.84, 1.0) * fresnel * (0.22 + 0.95 * smoothstep(-0.25, 0.55, ndl));
+        // Clouds: dusty rose-lavender along the grazing terminator (`still05.png`),
+        // crisp silver-white in daylight, and blazing incandescent HDR bloom ONLY on sunlit cloud banks over the glint!
+        let cloud_day = smoothstep(-0.12, 0.50, ndl) * cloud_relief;
+        let cloud_tint = mix(vec3<f32>(0.86, 0.92, 1.0), vec3<f32>(0.88, 0.72, 0.77), twilight * 0.88);
+        let forward_bloom = pow(ndh, 28.0) * fresnel_water * smoothstep(-0.02, 0.24, ndl) * pow(clouds, 0.75) * 9.5;
+        let cloud_col = cloud_tint * cloud_day * 1.25 + vec3<f32>(1.0, 0.86, 0.82) * forward_bloom;
+        planet = mix(planet, cloud_col, clouds * 0.96);
 
-        col = surface * (0.025 + 0.975 * day)
-            + vec3<f32>(0.95, 0.92, 0.85) * spec * 0.65
-            + vec3<f32>(1.0, 0.74, 0.36) * cities * (0.9 + pulse * 0.4)
-            + rim * (0.95 + u.audio.z * react * 0.35);
+        // Night-side city lights (warm golden-amber + cyan-white cores shining out of the dark hemisphere,
+        // softly illuminating thin clouds overhead — matches `still09.png`!).
+        let night_mask = smoothstep(0.03, -0.16, ndl) * (1.0 - water_mask * 0.92);
+        let city_glow = pow(city_mask, 1.8) * 1.6;
+        let city_pin = pow(city_mask, 4.8) * 2.6;
+        let cities = vec3<f32>(1.0, 0.62, 0.32) * city_glow + vec3<f32>(0.72, 0.98, 1.0) * city_pin;
+        planet += cities * night_mask * (1.0 - clouds * 0.45) * (1.0 + bass * 0.4);
+
+        // Rayleigh atmospheric haze & PS3 Gaia's razor-bright electric cyan-to-white sunlit limb
+        // (strictly gated by `sun_limb` so the unlit night horizon vanishes into black space!).
+        let limb = 1.0 - ndv;
+        let sun_limb = smoothstep(-0.18, 0.36, ndl);
+        let aerial = pow(limb, 2.0) * 0.42 * sun_limb;
+        let rim_cyan = pow(limb, 5.0) * 2.8 * sun_limb;
+        let rim_white = pow(limb, 14.0) * 3.8 * sun_limb;
+
+        planet = mix(planet, vec3<f32>(0.06, 0.36, 0.64), aerial);
+        planet += vec3<f32>(0.0, 0.86, 1.0) * rim_cyan * (1.0 + high * 0.25);
+        planet += vec3<f32>(0.90, 0.99, 1.0) * rim_white;
+
+        col = planet;
+    } else if (atmo_hit.x > 0.0 || atmo_hit.y > 0.0) {
+        let t_closest = max(-dot(ro, rd), 0.0);
+        let p_closest = ro + rd * t_closest;
+        let alt = max(length(p_closest) - 1.0, 0.0) / 0.042;
+        let n_limb = normalize(p_closest);
+        let sun_limb = smoothstep(-0.18, 0.36, dot(n_limb, sun_dir));
+
+        let inner = exp(-alt * 8.5) * 3.0;
+        let outer = exp(-alt * 2.8) * 0.68;
+        col += (vec3<f32>(0.82, 0.99, 1.0) * inner + vec3<f32>(0.0, 0.84, 1.0) * outer)
+            * sun_limb
+            * (1.0 + bass * 0.25);
     }
 
-    col *= 0.45 + u.intensity * 0.65;
+    col *= 0.62 + u.intensity * 0.62;
+    col = aces_tonemap(col);
     col = hue_shift(col, u.hue);
-    return vec4<f32>(clamp(col, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+    return vec4<f32>(col, 1.0);
 }

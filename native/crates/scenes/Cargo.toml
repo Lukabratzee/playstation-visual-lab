@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 bytemuck = { version = "1.25.2", features = ["derive"] }
+image = { version = "0.25.10", default-features = false, features = ["jpeg"] }
 psvl-core.workspace = true
 wgpu = "27.0.1"
 

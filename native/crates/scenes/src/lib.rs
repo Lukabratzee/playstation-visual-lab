@@ -3,8 +3,10 @@
 //! Every scene here is an **independently authored study** informed by the Session 2
 //! RPCS3 and PPSSPP reference captures. None is derived from console firmware.
 
+mod gaia;
 mod shader_scene;
 
+use gaia::GaiaScene;
 use psvl_core::{AnimationClock, SceneSettings, SpectrumFrame};
 use shader_scene::{PaletteSystem, ShaderScene};
 
@@ -203,6 +205,9 @@ impl SceneId {
 
 /// Build a scene's GPU resources for a render target of `target_format`.
 pub fn create(id: SceneId, device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Box<dyn Scene> {
+    if id == SceneId::Ps3Gaia {
+        return Box::new(GaiaScene::new(device, target_format));
+    }
     let wgsl = id.full_wgsl();
     Box::new(ShaderScene::new(id.info().id, &wgsl, id.palette_system(), device, target_format))
 }

@@ -1110,6 +1110,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -2066,6 +2068,7 @@ name = "psvl-scenes"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "image",
  "naga",
  "pollster",
  "psvl-core",

@@ -1,22 +1,21 @@
-//! PlayStation Visual Lab - native host: a winit window, wgpu (Metal on macOS)
-//! and an egui control panel around the scenes in `psvl-scenes`.
+//! PlayStation Visual Lab - native host: winit + wgpu + egui standalone visualiser.
 //!
-//! Frame order: GPU-loss check -> measure time -> analyse audio for the frame
-//! about to be drawn -> build UI -> draw scene -> draw UI -> present -> advance
-//! the animation clock. Everything the scene draws is a pure function of the
-//! clock and the spectrum frame, so `--fixed-step` reproduces frames exactly.
+//! Runs natively on macOS (Metal) and Windows (Vulkan / DX12).
 
+mod audio_live;
 mod cli;
+mod config;
 mod gpu;
+mod snapshot;
 mod ui;
 
 use std::error::Error;
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use psvl_audio_core::{Analyzer, AudioSource, Signal, SyntheticSource};
-use psvl_core::{AnimationClock, SceneSettings, SpectrumFrame};
+use psvl_core::{AnimationClock, FidelityMode, SpectrumFrame};
 use psvl_scenes::{FrameInputs, Scene, SceneId};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -25,19 +24,16 @@ use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::{Key, NamedKey};
 use winit::window::{Fullscreen, Window, WindowId};
 
-use crate::cli::Cli;
+use crate::audio_live::{LiveAudioSource, LiveKind};
+use crate::cli::{Cli, SourceChoice};
 use crate::gpu::Gpu;
 use crate::ui::{Controls, Diagnostics};
 
-/// Rate of the built-in synthetic sources (typical macOS output rate).
-const SAMPLE_RATE: u32 = 48_000;
-
-/// Give up (with an error, not a silent spin) after this many consecutive
-/// frames without a swapchain image: about two seconds at 60 Hz.
+const DEFAULT_SAMPLE_RATE: u32 = 48_000;
 const MAX_SURFACE_FAILURES: u32 = 120;
+const TOAST_DURATION: Duration = Duration::from_millis(2600);
+const CURSOR_HIDE_DELAY: Duration = Duration::from_secs(2);
 
-/// egui context, winit input state and the wgpu renderer. Rebuilt as a unit
-/// after a GPU device loss so the font atlas is re-uploaded to the new device.
 struct EguiLayer {
     ctx: egui::Context,
     state: egui_winit::State,
@@ -64,10 +60,14 @@ struct Stats {
     started: Instant,
     presented: u64,
     worst_frame_ms: f64,
-    /// Index of the frame that took longest: tells a start-up hitch from recurring stutter.
     worst_frame_at: u64,
     fps: f64,
     frame_ms: f64,
+}
+
+struct Toast {
+    message: String,
+    shown_at: Instant,
 }
 
 struct State {
@@ -81,33 +81,44 @@ struct State {
     clock: AnimationClock,
     analyzer: Analyzer,
     source: Option<Box<dyn AudioSource>>,
-    active_signal: Option<Signal>,
+    active_source: SourceChoice,
+    source_error: Option<String>,
     controls: Controls,
+    toast: Option<Toast>,
+    last_pointer_move: Instant,
+    cursor_hidden: bool,
     last_frame: Instant,
     stats: Stats,
     frame_limit: Option<u64>,
     lose_device_at: Option<u64>,
     device_recoveries: u32,
-    /// Consecutive frames for which no swapchain image could be acquired.
     surface_failures: u32,
 }
 
 impl State {
     fn new(event_loop: &ActiveEventLoop, cli: &Cli) -> Result<Self, Box<dyn Error>> {
-        let attributes = Window::default_attributes()
-            .with_title("PlayStation Visual Lab (native, experimental)")
+        let saved = config::load();
+        let scene_id = cli.scene.unwrap_or(saved.scene);
+        let mut settings = saved.settings;
+        if let Some(theme) = cli.theme {
+            settings.theme = theme;
+        }
+        if let Some(mode) = cli.mode {
+            settings.fidelity_mode = mode;
+        }
+
+        let mut attributes = Window::default_attributes()
+            .with_title("PlayStation Visual Lab")
             .with_inner_size(LogicalSize::new(1280.0, 720.0));
+        if cli.fullscreen {
+            attributes = attributes.with_fullscreen(Some(Fullscreen::Borderless(None)));
+        }
+
         let window = Arc::new(event_loop.create_window(attributes)?);
         let gpu = Gpu::new(window.clone())?;
 
         let info = &gpu.info;
-        eprintln!(
-            "psvl: backend={:?} adapter={:?} type={:?} driver={:?}",
-            info.backend,
-            info.name,
-            info.device_type,
-            format!("{} {}", info.driver, info.driver_info).trim()
-        );
+        eprintln!("psvl: backend={:?} adapter={:?} type={:?}", info.backend, info.name, info.device_type);
         eprintln!(
             "psvl: surface format={:?} present={:?} size={}x{} scale={:.1}",
             gpu.config.format,
@@ -117,13 +128,24 @@ impl State {
             window.scale_factor()
         );
 
-        let scene_id = SceneId::Ps3XmbWaves;
         let scene = psvl_scenes::create(scene_id, &gpu.device, gpu.config.format);
         let egui = EguiLayer::new(&window, &gpu);
         let clock =
             if cli.fixed_step { AnimationClock::fixed_step(60, cli.seed) } else { AnimationClock::real_time(cli.seed) };
-        let settings = SceneSettings { fidelity_mode: cli.mode, ..SceneSettings::default() };
+
+        let (source, source_error) = open_source(cli.source);
+        let sample_rate = source.as_ref().map_or(DEFAULT_SAMPLE_RATE, |s| s.sample_rate());
         let now = Instant::now();
+
+        let initial_toast = Toast {
+            message: format!(
+                "{} \u{b7} {} \u{b7} {}",
+                scene_id.info().system,
+                scene_id.info().title,
+                settings.theme.label()
+            ),
+            shown_at: now,
+        };
 
         Ok(Self {
             scene,
@@ -132,18 +154,23 @@ impl State {
             window,
             scene_id,
             clock,
-            analyzer: Analyzer::new(SAMPLE_RATE),
-            source: cli.source.map(make_source),
-            active_signal: cli.source,
+            analyzer: Analyzer::new(sample_rate),
+            source,
+            active_source: cli.source,
+            source_error,
             controls: Controls {
+                scene: scene_id,
                 settings,
                 source: cli.source,
-                show_panel: true,
+                show_panel: !cli.fullscreen,
                 restart: false,
                 toggle_pause: false,
                 toggle_fullscreen: false,
                 simulate_device_loss: false,
             },
+            toast: Some(initial_toast),
+            last_pointer_move: now,
+            cursor_hidden: false,
             last_frame: now,
             stats: Stats {
                 started: now,
@@ -160,45 +187,131 @@ impl State {
         })
     }
 
-    /// Keyboard shortcuts are routed through the same flags the buttons set.
+    fn show_toast(&mut self, message: impl Into<String>) {
+        self.toast = Some(Toast { message: message.into(), shown_at: Instant::now() });
+    }
+
     fn on_key(&mut self, key: &Key) {
         match key {
+            Key::Named(NamedKey::ArrowRight) => {
+                self.controls.scene = self.controls.scene.next();
+            }
+            Key::Named(NamedKey::ArrowLeft) => {
+                self.controls.scene = self.controls.scene.prev();
+            }
+            Key::Named(NamedKey::ArrowUp) => {
+                self.controls.settings.theme = self.controls.settings.theme.next();
+                self.show_toast(format!("Theme: {}", self.controls.settings.theme.label()));
+            }
+            Key::Named(NamedKey::ArrowDown) => {
+                self.controls.settings.theme = self.controls.settings.theme.prev();
+                self.show_toast(format!("Theme: {}", self.controls.settings.theme.label()));
+            }
             Key::Named(NamedKey::Space) => self.controls.toggle_pause = true,
             Key::Named(NamedKey::Escape) => {
                 if self.window.fullscreen().is_some() {
                     self.controls.toggle_fullscreen = true;
                 }
             }
-            Key::Character(c) if c.eq_ignore_ascii_case("f") => self.controls.toggle_fullscreen = true,
-            Key::Character(c) if c.eq_ignore_ascii_case("r") => self.controls.restart = true,
-            Key::Character(c) if c.eq_ignore_ascii_case("h") => self.controls.show_panel = !self.controls.show_panel,
+            Key::Character(c) => {
+                let s = c.as_str();
+                match s {
+                    "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "0" => {
+                        let idx = if s == "0" { 9 } else { s.as_bytes()[0] as usize - b'1' as usize };
+                        if let Some(&id) = SceneId::ALL.get(idx) {
+                            self.controls.scene = id;
+                        }
+                    }
+                    "[" => {
+                        self.controls.settings.sensitivity =
+                            (self.controls.settings.sensitivity - 0.15).clamp(0.2, 3.0);
+                        self.show_toast(format!("Audio gain: {:.0}%", self.controls.settings.sensitivity * 100.0));
+                    }
+                    "]" => {
+                        self.controls.settings.sensitivity =
+                            (self.controls.settings.sensitivity + 0.15).clamp(0.2, 3.0);
+                        self.show_toast(format!("Audio gain: {:.0}%", self.controls.settings.sensitivity * 100.0));
+                    }
+                    _ if s.eq_ignore_ascii_case("f") => self.controls.toggle_fullscreen = true,
+                    _ if s.eq_ignore_ascii_case("r") => self.controls.restart = true,
+                    _ if s.eq_ignore_ascii_case("h") => self.controls.show_panel = !self.controls.show_panel,
+                    _ if s.eq_ignore_ascii_case("m") => {
+                        self.controls.settings.fidelity_mode = match self.controls.settings.fidelity_mode {
+                            FidelityMode::Authentic => FidelityMode::Enhanced,
+                            FidelityMode::Enhanced => FidelityMode::Authentic,
+                        };
+                        self.show_toast(format!("Mode: {:?}", self.controls.settings.fidelity_mode));
+                    }
+                    _ if s.eq_ignore_ascii_case("p") => {
+                        self.controls.settings.retro_pixel_mode = !self.controls.settings.retro_pixel_mode;
+                        self.show_toast(if self.controls.settings.retro_pixel_mode {
+                            "PSP Retro 480x272 / 16-bit: ON"
+                        } else {
+                            "PSP Retro 480x272 / 16-bit: OFF"
+                        });
+                    }
+                    _ => {}
+                }
+            }
             _ => {}
         }
     }
 
-    /// Apply source changes and one-shot requests from the UI or keyboard.
     fn apply_controls(&mut self) {
-        if self.controls.source != self.active_signal {
-            self.active_signal = self.controls.source;
-            self.source = self.active_signal.map(make_source);
-            self.analyzer.reset(); // old smoothing history belongs to the old source
+        if self.controls.scene != self.scene_id {
+            self.scene_id = self.controls.scene;
+            self.scene = psvl_scenes::create(self.scene_id, &self.gpu.device, self.gpu.config.format);
+            let info = self.scene_id.info();
+            self.show_toast(format!(
+                "{} \u{b7} {} ({}/{})",
+                info.system,
+                info.title,
+                self.scene_id.index() + 1,
+                SceneId::ALL.len()
+            ));
         }
+
+        if self.controls.source != self.active_source {
+            self.active_source = self.controls.source;
+            let (source, err) = open_source(self.active_source);
+            let rate = source.as_ref().map_or(DEFAULT_SAMPLE_RATE, |s| s.sample_rate());
+            self.source = source;
+            self.source_error = err;
+            self.analyzer = Analyzer::new(rate);
+        }
+
         if std::mem::take(&mut self.controls.toggle_pause) {
             self.clock.set_paused(!self.clock.is_paused());
+            self.show_toast(if self.clock.is_paused() { "Paused" } else { "Resumed" });
         }
         if std::mem::take(&mut self.controls.restart) {
             self.clock.reset();
             self.scene.reset();
             self.analyzer.reset();
+            self.show_toast("Restarted");
         }
         if std::mem::take(&mut self.controls.toggle_fullscreen) {
-            let next = if self.window.fullscreen().is_some() { None } else { Some(Fullscreen::Borderless(None)) };
+            let entering = self.window.fullscreen().is_none();
+            let next = if entering { Some(Fullscreen::Borderless(None)) } else { None };
             self.window.set_fullscreen(next);
+            if entering {
+                self.controls.show_panel = false;
+            } else if self.cursor_hidden {
+                self.window.set_cursor_visible(true);
+                self.cursor_hidden = false;
+            }
+        }
+
+        // Auto-hide cursor in fullscreen when panel is hidden and mouse is idle.
+        let should_hide = self.window.fullscreen().is_some()
+            && !self.controls.show_panel
+            && self.last_pointer_move.elapsed() >= CURSOR_HIDE_DELAY;
+        if should_hide != self.cursor_hidden {
+            self.window.set_cursor_visible(!should_hide);
+            self.cursor_hidden = should_hide;
         }
     }
 
-    /// Rebuild everything that lived on the lost device. Instance, surface,
-    /// clock, settings and audio selection survive.
     fn recover_from_device_loss(&mut self, reason: &str) -> Result<(), Box<dyn Error>> {
         eprintln!("psvl: GPU device lost ({reason}); rebuilding device, scene and UI renderer");
         let size = self.window.inner_size();
@@ -210,10 +323,6 @@ impl State {
         Ok(())
     }
 
-    /// No swapchain image this frame. Reconfigure where that is the documented
-    /// remedy, otherwise try again next frame (the device-loss check runs first
-    /// every frame). Persistent failure is an error: retrying forever would
-    /// spin the CPU with no vsync pacing and flood the log.
     fn surface_unavailable(&mut self, error: wgpu::SurfaceError) -> Result<(), Box<dyn Error>> {
         self.surface_failures += 1;
         if self.surface_failures == 1 {
@@ -234,30 +343,23 @@ impl State {
     }
 
     fn frame(&mut self, event_loop: &ActiveEventLoop) -> Result<(), Box<dyn Error>> {
-        // 1. Explicit GPU-loss handling, with a debug trigger to exercise it.
         if std::mem::take(&mut self.controls.simulate_device_loss) || self.lose_device_at == Some(self.stats.presented)
         {
             self.lose_device_at = None;
             eprintln!("psvl: debug: destroying the GPU device to simulate a loss");
             self.gpu.device.destroy();
         }
-        // wgpu runs the device-lost callback from its maintenance step, i.e. from
-        // `poll`, not from `destroy()` itself. Polling every frame (non-blocking)
-        // makes loss detection prompt even when nothing else touches the device.
-        // The result is irrelevant here: a lost device is reported via the callback.
         let _ = self.gpu.device.poll(wgpu::PollType::Poll);
         if let Some(reason) = self.gpu.take_device_loss() {
             self.recover_from_device_loss(&reason)?;
         }
 
-        // 2. Nothing to draw into while minimised; also catches a missed Resized event.
         let size = self.window.inner_size();
         if size.width == 0 || size.height == 0 {
             return Ok(());
         }
         self.gpu.resize(size.width, size.height);
 
-        // 3. Timing. The first delta includes start-up work, so it is not used.
         let now = Instant::now();
         let dt = if self.stats.presented == 0 { 0.0 } else { now.duration_since(self.last_frame).as_secs_f64() };
         self.last_frame = now;
@@ -269,15 +371,22 @@ impl State {
             self.stats.fps = if self.stats.fps == 0.0 { 1.0 / dt } else { 0.9 * self.stats.fps + 0.1 / dt };
         }
 
-        // 4. Audio for the frame about to be drawn.
         let time = self.clock.time();
         let spectrum = match self.source.as_mut() {
             Some(source) => self.analyzer.analyse_source(source.as_mut(), time).clone(),
             None => SpectrumFrame::silent(time),
         };
 
-        // 5. UI.
         let source_name = self.source.as_ref().map_or("none", |s| s.name());
+        let toast = self.toast.as_ref().and_then(|t| {
+            let elapsed = t.shown_at.elapsed();
+            if elapsed >= TOAST_DURATION {
+                None
+            } else {
+                let remaining = (TOAST_DURATION - elapsed).as_secs_f32();
+                Some((t.message.as_str(), (remaining / 0.5).min(1.0)))
+            }
+        });
         let raw_input = self.egui.state.take_egui_input(&self.window);
         let diag = Diagnostics {
             scene: self.scene_id.info(),
@@ -289,15 +398,16 @@ impl State {
             frame_ms: self.stats.frame_ms,
             clock: &self.clock,
             source_name,
+            source_error: self.source_error.as_deref(),
             spectrum: &spectrum,
             device_recoveries: self.device_recoveries,
+            toast,
         };
         let ctx = self.egui.ctx.clone();
         let egui::FullOutput { platform_output, textures_delta, shapes, pixels_per_point, .. } =
             ctx.run(raw_input, |ctx| ui::draw(ctx, &mut self.controls, &diag));
         self.egui.state.handle_platform_output(&self.window, platform_output);
 
-        // 6. Acquire the swapchain image, handling every documented failure.
         let output = match self.gpu.surface.get_current_texture() {
             Ok(output) => {
                 self.surface_failures = 0;
@@ -308,7 +418,6 @@ impl State {
         let suboptimal = output.suboptimal;
         let view = output.texture.create_view(&wgpu::TextureViewDescriptor::default());
 
-        // 7. Record: scene pass, then UI pass on top.
         let (device, queue) = (&self.gpu.device, &self.gpu.queue);
         let [width, height] = self.gpu.size();
         let screen = egui_wgpu::ScreenDescriptor { size_in_pixels: [width, height], pixels_per_point };
@@ -373,7 +482,6 @@ impl State {
             self.gpu.reconfigure();
         }
 
-        // 8. Controls changed this frame take effect now; then advance time.
         self.apply_controls();
         self.clock.advance(dt);
         self.stats.presented += 1;
@@ -383,7 +491,6 @@ impl State {
         Ok(())
     }
 
-    /// One greppable line for logs and the status document.
     fn print_summary(&self) {
         let elapsed = self.stats.started.elapsed().as_secs_f64();
         eprintln!(
@@ -400,8 +507,19 @@ impl State {
     }
 }
 
-fn make_source(signal: Signal) -> Box<dyn AudioSource> {
-    Box::new(SyntheticSource::new(signal, SAMPLE_RATE))
+fn open_source(choice: SourceChoice) -> (Option<Box<dyn AudioSource>>, Option<String>) {
+    match choice {
+        SourceChoice::Off => (None, None),
+        SourceChoice::Synthetic(sig) => (Some(Box::new(SyntheticSource::new(sig, DEFAULT_SAMPLE_RATE))), None),
+        SourceChoice::LiveSystem => match LiveAudioSource::start(LiveKind::SystemOrDefault) {
+            Ok(src) => (Some(Box::new(src)), None),
+            Err(err) => (None, Some(err)),
+        },
+        SourceChoice::LiveInput => match LiveAudioSource::start(LiveKind::DefaultInput) {
+            Ok(src) => (Some(Box::new(src)), None),
+            Err(err) => (None, Some(err)),
+        },
+    }
 }
 
 struct App {
@@ -432,9 +550,13 @@ impl ApplicationHandler for App {
         let consumed_by_egui = state.egui.state.on_window_event(&state.window, &event).consumed;
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
-            // High-DPI: both events carry/lead to a new *physical* size; the
-            // swapchain is always configured in physical pixels and egui gets
-            // the scale factor through pixels_per_point.
+            WindowEvent::CursorMoved { .. } => {
+                state.last_pointer_move = Instant::now();
+                if state.cursor_hidden {
+                    state.window.set_cursor_visible(true);
+                    state.cursor_hidden = false;
+                }
+            }
             WindowEvent::Resized(size) => state.gpu.resize(size.width, size.height),
             WindowEvent::ScaleFactorChanged { .. } => {
                 let size = state.window.inner_size();
@@ -455,7 +577,6 @@ impl ApplicationHandler for App {
         }
     }
 
-    /// Continuous rendering; presentation is vsync-paced (`AutoVsync`).
     fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
         if let Some(state) = &self.state {
             state.window.request_redraw();
@@ -464,6 +585,7 @@ impl ApplicationHandler for App {
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         if let Some(state) = &self.state {
+            config::save(state.scene_id, &state.controls.settings);
             state.print_summary();
         }
     }
@@ -481,6 +603,32 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+
+    // Offscreen deterministic PNG snapshot mode (no window required).
+    if let Some(ref snapshot_path) = cli.snapshot {
+        let saved = config::load();
+        let scene_id = cli.scene.unwrap_or(saved.scene);
+        let mut settings = saved.settings;
+        if let Some(theme) = cli.theme {
+            settings.theme = theme;
+        }
+        if let Some(mode) = cli.mode {
+            settings.fidelity_mode = mode;
+        }
+        let signal = match cli.source {
+            SourceChoice::Synthetic(sig) => Some(sig),
+            _ => Some(Signal::Pulse75Bpm),
+        };
+        let frame_index = cli.frames.unwrap_or(60);
+        return match snapshot::render_snapshot(snapshot_path, scene_id, signal, &settings, cli.seed, frame_index) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("psvl: snapshot failed: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+
     let event_loop = match EventLoop::new() {
         Ok(event_loop) => event_loop,
         Err(error) => {

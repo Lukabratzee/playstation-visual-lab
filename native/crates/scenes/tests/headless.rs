@@ -245,3 +245,27 @@ fn intensity_and_hue_reach_the_shader() {
     assert!(differing_pixels(&reference, &dim) > 100, "intensity has no effect");
     assert!(differing_pixels(&reference, &shifted) > (W * H / 2) as usize, "hue has no effect");
 }
+
+#[test]
+fn every_scene_renders_an_opaque_non_blank_image() {
+    let Some(gpu) = gpu() else { return };
+    let clock = clock_at(90, 42);
+    let mut audio = spectrum(0.7, 0.5, 0.4);
+    for (i, b) in audio.bands.iter_mut().enumerate() {
+        *b = 0.25 + 0.65 * ((i as f32 / 15.0) * std::f32::consts::PI).sin();
+    }
+    for (i, w) in audio.waveform.iter_mut().enumerate() {
+        *w = 0.55 * (i as f32 * 0.4).sin();
+    }
+    let settings = SceneSettings { fidelity_mode: FidelityMode::Enhanced, ..SceneSettings::default() };
+
+    for id in SceneId::ALL {
+        let mut scene = psvl_scenes::create(id, &gpu.device, FORMAT);
+        let pixels = draw(gpu, scene.as_mut(), id.info().id, &clock, &audio, &settings);
+        assert_eq!(pixels.len(), (W * H * 4) as usize, "{}", id.info().id);
+        assert!(pixels.chunks_exact(4).all(|p| p[3] == 255), "{}: must be opaque", id.info().id);
+        let lumas: Vec<f32> = pixels.chunks_exact(4).map(luma).collect();
+        let (min, max) = lumas.iter().fold((f32::MAX, f32::MIN), |(lo, hi), &l| (lo.min(l), hi.max(l)));
+        assert!(max - min > 12.0, "{}: image is flat (luma {min:.1}..{max:.1})", id.info().id);
+    }
+}

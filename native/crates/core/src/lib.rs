@@ -6,8 +6,10 @@
 //! (clock, settings, analysed audio) is defined here as plain data.
 
 mod clock;
+mod theme;
 
 pub use clock::{AnimationClock, ClockMode, DEFAULT_SEED};
+pub use theme::{ResolvedPalette, ThemeColor, current_month_and_hour, resolve_ps3_palette, resolve_psp_palette};
 
 /// Visual profile of a scene (docs/DECISIONS_V0.2.md, "Two profiles").
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -32,15 +34,35 @@ pub struct SceneSettings {
     pub fidelity_mode: FidelityMode,
     /// Strength of audio reactivity, 0..=1. Only honoured in [`FidelityMode::Enhanced`].
     pub reactivity: f32,
+    /// Audio input sensitivity / gain multiplier, 0.2..=3.0 (default 1.0).
+    pub sensitivity: f32,
     /// Overall effect brightness, 0..=1.
     pub intensity: f32,
     /// Hue rotation in radians.
     pub hue_radians: f32,
+    /// Console XMB theme colour (Original follows date/time, or one of 12 fixed colours).
+    pub theme: ThemeColor,
+    /// Optional month override (1..=12) for Original theme; `None` uses the clock.
+    pub month_override: Option<u8>,
+    /// Optional hour override (0.0..24.0) for PS3 Original theme; `None` uses the clock.
+    pub hour_override: Option<f32>,
+    /// When true, PSP scenes quantise resolution to 480x272 and 16-bit colour steps.
+    pub retro_pixel_mode: bool,
 }
 
 impl Default for SceneSettings {
     fn default() -> Self {
-        Self { fidelity_mode: FidelityMode::default(), reactivity: 0.40, intensity: 0.75, hue_radians: 0.0 }
+        Self {
+            fidelity_mode: FidelityMode::default(),
+            reactivity: 0.40,
+            sensitivity: 1.0,
+            intensity: 0.75,
+            hue_radians: 0.0,
+            theme: ThemeColor::Original,
+            month_override: None,
+            hour_override: None,
+            retro_pixel_mode: false,
+        }
     }
 }
 
@@ -53,6 +75,21 @@ impl SceneSettings {
             FidelityMode::Authentic => 0.0,
             FidelityMode::Enhanced => self.reactivity.clamp(0.0, 1.0),
         }
+    }
+
+    /// Resolve the active PS3 palette using overrides or the current date/time.
+    pub fn ps3_palette(&self) -> ResolvedPalette {
+        let (sys_month, sys_hour) = current_month_and_hour();
+        let month = self.month_override.unwrap_or(sys_month);
+        let hour = self.hour_override.unwrap_or(sys_hour);
+        resolve_ps3_palette(self.theme, month, hour)
+    }
+
+    /// Resolve the active PSP palette using overrides or the current month.
+    pub fn psp_palette(&self) -> ResolvedPalette {
+        let (sys_month, _) = current_month_and_hour();
+        let month = self.month_override.unwrap_or(sys_month);
+        resolve_psp_palette(self.theme, month)
     }
 }
 
@@ -71,6 +108,10 @@ pub struct SpectrumFrame {
     pub timestamp: f64,
     /// Per-FFT-bin level, 0..=1 (dB-scaled like Web Audio's byte spectrum).
     pub bins: Vec<f32>,
+    /// 16 perceptually spaced log-frequency spectrum bands (0..=1, smoothed).
+    pub bands: [f32; 16],
+    /// 64 downsampled mono PCM samples (-1..=1) for oscilloscope-style scenes.
+    pub waveform: [f32; 64],
     /// Smoothed bass band, about 30-180 Hz, 0..=1.
     pub bass: f32,
     /// Smoothed mid band, about 180-2200 Hz, 0..=1.
@@ -86,7 +127,17 @@ pub struct SpectrumFrame {
 impl SpectrumFrame {
     /// The frame for "no audio": all zero and flagged silent.
     pub fn silent(timestamp: f64) -> Self {
-        Self { timestamp, bins: Vec::new(), bass: 0.0, mid: 0.0, high: 0.0, rms: 0.0, silent: true }
+        Self {
+            timestamp,
+            bins: Vec::new(),
+            bands: [0.0; 16],
+            waveform: [0.0; 64],
+            bass: 0.0,
+            mid: 0.0,
+            high: 0.0,
+            rms: 0.0,
+            silent: true,
+        }
     }
 }
 

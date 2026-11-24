@@ -1,0 +1,53 @@
+// PSP Visual Player Mode 2: Dot-Matrix Spectrum — 12 columns of glowing cyan dots turning amber/orange near peaks.
+
+@fragment
+fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
+    let raw_uv = vec2<f32>(frag.x / u.resolution.x, 1.0 - frag.y / u.resolution.y);
+    let uv = psp_uv(raw_uv);
+    let react = max(0.45, u.reactivity);
+
+    // Pure black background as captured in PPSSPP Mode 2.
+    var col = vec3<f32>(0.005, 0.008, 0.012);
+
+    // 12 columns x 14 rows of circular glowing LEDs.
+    let cols = 12.0;
+    let rows = 14.0;
+    let margin = vec2<f32>(0.08, 0.10);
+    let inner = (uv - margin) / (vec2<f32>(1.0) - margin * 2.0);
+
+    if (inner.x >= 0.0 && inner.x <= 1.0 && inner.y >= 0.0 && inner.y <= 1.0) {
+        let cell_xy = inner * vec2<f32>(cols, rows);
+        let col_idx = i32(floor(cell_xy.x));
+        let row_idx = i32(floor(cell_xy.y));
+        let f = fract(cell_xy) - vec2<f32>(0.5);
+
+        // Aspect-corrected circular dot inside each grid cell.
+        let cell_aspect = (u.resolution.x / cols) / (u.resolution.y / rows);
+        let d = length(vec2<f32>(f.x * cell_aspect, f.y));
+
+        // Map 12 columns cleanly across our 16 log-spaced FFT bands.
+        let b_idx = clamp((col_idx * 15) / 11, 0, 15);
+        let level = clamp(band_at(b_idx) * (0.85 + react * 0.45), 0.0, 1.0);
+        let lit_rows = 1.0 + level * (rows - 1.0);
+        let row_f = f32(row_idx) + 0.5;
+
+        let dot_core = smoothstep(0.24, 0.08, d);
+        let dot_halo = exp(-d * d * 14.0);
+
+        // Unlit dim background grid dot (visible in PPSSPP silence captures!).
+        col += vec3<f32>(0.02, 0.10, 0.14) * (dot_core * 0.55 + dot_halo * 0.15);
+
+        if (row_f <= lit_rows) {
+            // Cyan body, transitioning to bright warm amber/orange on upper rows (rows >= 8).
+            let peak_t = smoothstep(6.0, 10.5, row_f);
+            let led_col = mix(vec3<f32>(0.15, 0.88, 1.0), vec3<f32>(1.0, 0.55, 0.08), peak_t);
+            let bright = (0.75 + 0.55 * u.intensity);
+            col += led_col * (dot_core * 1.15 + dot_halo * 0.48) * bright;
+            // White-hot center specular on lit dots.
+            col += vec3<f32>(0.9, 0.98, 1.0) * smoothstep(0.11, 0.02, d) * 0.45 * bright;
+        }
+    }
+
+    col = hue_shift(col, u.hue);
+    return vec4<f32>(psp_quantize(col), 1.0);
+}

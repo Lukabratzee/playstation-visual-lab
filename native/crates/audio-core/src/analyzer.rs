@@ -119,6 +119,27 @@ impl Analyzer {
             *band += (target - *band) * alpha;
         }
 
+        // 16 log-spaced bands from 35 Hz to 14 kHz for multi-column visualisers.
+        const MIN_HZ: f32 = 35.0;
+        const MAX_HZ: f32 = 14_000.0;
+        let ratio = (MAX_HZ / MIN_HZ).powf(1.0 / 16.0);
+        for i in 0..16 {
+            let lo = MIN_HZ * ratio.powi(i as i32);
+            let hi = lo * ratio;
+            let raw = average_band(&self.frame.bins, self.sample_rate, lo, hi);
+            let target = (raw * 1.65).powf(0.85).min(1.0);
+            let cur = &mut self.frame.bands[i];
+            let alpha = if target > *cur { BAND_RISE } else { BAND_FALL };
+            *cur += (target - *cur) * alpha;
+        }
+
+        // 64-sample waveform slice from the newest 512 PCM samples (~10.7 ms @ 48 kHz).
+        let wave_start = FFT_SIZE.saturating_sub(512);
+        for (i, dst) in self.frame.waveform.iter_mut().enumerate() {
+            let raw = samples[wave_start + i * 8];
+            *dst = if raw.is_finite() { raw.clamp(-1.0, 1.0) } else { 0.0 };
+        }
+
         self.frame.timestamp = timestamp;
         self.frame.bass = bands[0];
         self.frame.mid = bands[1];

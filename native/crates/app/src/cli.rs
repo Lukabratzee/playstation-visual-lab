@@ -1,50 +1,78 @@
-//! Command-line options. Hand-parsed: six flags do not justify a dependency.
+//! Command-line options. Hand-parsed to keep dependencies minimal.
+
+use std::path::PathBuf;
 
 use psvl_audio_core::Signal;
-use psvl_core::{DEFAULT_SEED, FidelityMode};
+use psvl_core::{DEFAULT_SEED, FidelityMode, ThemeColor};
+use psvl_scenes::SceneId;
 
 pub const USAGE: &str = "\
-psvl - PlayStation Visual Lab (native, experimental)
+psvl - PlayStation Visual Lab (native visualiser)
 
 USAGE: psvl [OPTIONS]
 
 OPTIONS:
-  --source <off|silence|tone|pulse|sweep>  Built-in test signal to analyse (default: off)
-  --mode <authentic|enhanced>              Fidelity profile (default: enhanced)
-  --fixed-step                             Deterministic 60 Hz animation clock instead of real time
-  --seed <N>                               Animation seed (default: 0x5053564C)
-  --frames <N>                             Exit after presenting N frames (smoke tests, benchmarking)
-  --debug-lose-device-at <N>               Destroy the GPU device at frame N to exercise recovery
-  -h, --help                               Show this help
+  --scene <id>                               Visualiser scene (e.g. ps3/xmb-waves, ps3/canyon, ps3/gaia,
+                                             psp/wave, psp/dot-spectrum, psp/nebula, psp/oscilloscope,
+                                             psp/bars, psp/green-curl, psp/paper-ripple)
+  --theme <name>                             Theme colour (original, silver, gold, lightgreen, pink,
+                                             green, violet, teal, blue, purple, amber, brown, red)
+  --source <live|mic|off|silence|tone|pulse|sweep>
+                                             Audio source to analyse (default: live)
+  --mode <authentic|enhanced>                Fidelity profile (default: enhanced)
+  --fullscreen                               Start in borderless fullscreen with panel hidden
+  --fixed-step                               Deterministic 60 Hz animation clock instead of real time
+  --seed <N>                                 Animation seed (default: 0x5053564C)
+  --frames <N>                               Exit after presenting N frames (or frame index for --snapshot)
+  --snapshot <path.png>                      Render a single offscreen PNG frame and exit
+  --debug-lose-device-at <N>                 Destroy the GPU device at frame N to exercise recovery
+  -h, --help                                 Show this help
 
 ENVIRONMENT:
-  WGPU_BACKEND=metal|vulkan|dx12|gl        Force a graphics backend (default: Metal on macOS,
-                                           Vulkan+DX12 on Windows, Vulkan elsewhere)
-  WGPU_POWER_PREF=high|low                 Adapter power preference (default: high)
+  WGPU_BACKEND=metal|vulkan|dx12|gl          Force a graphics backend
+  WGPU_POWER_PREF=high|low                   Adapter power preference (default: high)
 
-KEYS:  F fullscreen   Space pause   R restart   H hide panel";
+KEYS:
+  Left/Right   Previous / Next visualiser    1-9, 0   Jump to visualiser 1-10
+  Up/Down      Previous / Next theme colour  [ / ]    Audio sensitivity -/+
+  F            Fullscreen (Esc exits)        H        Show / hide control panel
+  M            Authentic / Enhanced mode     P        PSP Retro 480x272 / 16-bit toggle
+  Space        Pause / resume                R        Restart animation";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SourceChoice {
+    Off,
+    LiveSystem,
+    LiveInput,
+    Synthetic(Signal),
+}
 
 #[derive(Debug, PartialEq)]
 pub struct Cli {
-    pub source: Option<Signal>,
-    pub mode: FidelityMode,
+    pub scene: Option<SceneId>,
+    pub theme: Option<ThemeColor>,
+    pub source: SourceChoice,
+    pub mode: Option<FidelityMode>,
+    pub fullscreen: bool,
     pub fixed_step: bool,
     pub seed: u64,
     pub frames: Option<u64>,
+    pub snapshot: Option<PathBuf>,
     pub lose_device_at: Option<u64>,
 }
 
 impl Default for Cli {
     fn default() -> Self {
         Self {
-            source: None,
-            // Nothing is verified against firmware yet, so "authentic" would claim
-            // more than we know; start in enhanced so audio visibly drives the
-            // scene. Pass `--mode authentic` for the no-reaction reference profile.
-            mode: FidelityMode::Enhanced,
+            scene: None,
+            theme: None,
+            source: SourceChoice::LiveSystem,
+            mode: None,
+            fullscreen: false,
             fixed_step: false,
             seed: DEFAULT_SEED,
             frames: None,
+            snapshot: None,
             lose_device_at: None,
         }
     }
@@ -59,25 +87,41 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Option<Cli>, Str
         match arg.as_str() {
             "-h" | "--help" => return Ok(None),
             "--fixed-step" => cli.fixed_step = true,
+            "--fullscreen" => cli.fullscreen = true,
+            "--scene" => {
+                let raw = value("--scene")?;
+                cli.scene = Some(SceneId::from_id(&raw).ok_or_else(|| format!("unknown --scene `{raw}`"))?);
+            }
+            "--theme" => {
+                let raw = value("--theme")?;
+                let found = ThemeColor::ALL
+                    .into_iter()
+                    .find(|t| format!("{t:?}").eq_ignore_ascii_case(&raw))
+                    .ok_or_else(|| format!("unknown --theme `{raw}`"))?;
+                cli.theme = Some(found);
+            }
             "--source" => {
                 cli.source = match value("--source")?.as_str() {
-                    "off" => None,
-                    "silence" => Some(Signal::Silence),
-                    "tone" => Some(Signal::Tone { hz: 440.0 }),
-                    "pulse" => Some(Signal::Pulse75Bpm),
-                    "sweep" => Some(Signal::Sweep),
+                    "live" => SourceChoice::LiveSystem,
+                    "mic" => SourceChoice::LiveInput,
+                    "off" => SourceChoice::Off,
+                    "silence" => SourceChoice::Synthetic(Signal::Silence),
+                    "tone" => SourceChoice::Synthetic(Signal::Tone { hz: 440.0 }),
+                    "pulse" => SourceChoice::Synthetic(Signal::Pulse75Bpm),
+                    "sweep" => SourceChoice::Synthetic(Signal::Sweep),
                     other => return Err(format!("unknown --source `{other}`")),
                 }
             }
             "--mode" => {
-                cli.mode = match value("--mode")?.as_str() {
+                cli.mode = Some(match value("--mode")?.as_str() {
                     "authentic" => FidelityMode::Authentic,
                     "enhanced" => FidelityMode::Enhanced,
                     other => return Err(format!("unknown --mode `{other}`")),
-                }
+                });
             }
             "--seed" => cli.seed = number("--seed", &value("--seed")?)?,
             "--frames" => cli.frames = Some(number("--frames", &value("--frames")?)?),
+            "--snapshot" => cli.snapshot = Some(PathBuf::from(value("--snapshot")?)),
             "--debug-lose-device-at" => {
                 cli.lose_device_at = Some(number("--debug-lose-device-at", &value("--debug-lose-device-at")?)?)
             }
@@ -87,7 +131,6 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Option<Cli>, Str
     Ok(Some(cli))
 }
 
-/// Decimal or `0x` hexadecimal.
 fn number(name: &str, text: &str) -> Result<u64, String> {
     let parsed = match text.strip_prefix("0x") {
         Some(hex) => u64::from_str_radix(hex, 16),
@@ -112,23 +155,34 @@ mod tests {
     #[test]
     fn every_option_is_parsed() {
         let cli = run(&[
+            "--scene",
+            "ps3/gaia",
+            "--theme",
+            "blue",
             "--source",
             "pulse",
             "--mode",
             "authentic",
+            "--fullscreen",
             "--fixed-step",
             "--seed",
             "0x10",
             "--frames",
             "300",
+            "--snapshot",
+            "out.png",
             "--debug-lose-device-at",
             "120",
         ])
         .unwrap()
         .unwrap();
-        assert_eq!(cli.source, Some(Signal::Pulse75Bpm));
-        assert_eq!(cli.mode, FidelityMode::Authentic);
+        assert_eq!(cli.scene, Some(SceneId::Ps3Gaia));
+        assert_eq!(cli.theme, Some(ThemeColor::Blue));
+        assert_eq!(cli.source, SourceChoice::Synthetic(Signal::Pulse75Bpm));
+        assert_eq!(cli.mode, Some(FidelityMode::Authentic));
+        assert!(cli.fullscreen);
         assert!(cli.fixed_step);
+        assert_eq!(cli.snapshot, Some(PathBuf::from("out.png")));
         assert_eq!((cli.seed, cli.frames, cli.lose_device_at), (16, Some(300), Some(120)));
     }
 
@@ -141,6 +195,7 @@ mod tests {
     fn bad_input_is_rejected_with_a_reason() {
         assert!(run(&["--bogus"]).unwrap_err().contains("unknown option"));
         assert!(run(&["--source", "radio"]).unwrap_err().contains("unknown --source"));
+        assert!(run(&["--scene", "ps2/towers"]).unwrap_err().contains("unknown --scene"));
         assert!(run(&["--frames"]).unwrap_err().contains("needs a value"));
         assert!(run(&["--frames", "many"]).unwrap_err().contains("whole number"));
     }

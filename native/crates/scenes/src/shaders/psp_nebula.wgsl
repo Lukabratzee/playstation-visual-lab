@@ -1,56 +1,92 @@
-// PSP Visual Player Mode 3: Particle Nebula — swirling emerald/white luminous particle vortex.
+// PSP Visual Player Mode 3: Particle Nebula — 3D tumbling multi-arm fountain of soft translucent
+// bokeh-ring sprites (`○`) over an emerald-pine backdrop, modelled directly on `psp-vis-3` captures.
+
+fn rot3_yx(v: vec3<f32>, ay: f32, ax: f32) -> vec3<f32> {
+    let cy = cos(ay);
+    let sy = sin(ay);
+    let v1 = vec3<f32>(v.x * cy + v.z * sy, v.y, -v.x * sy + v.z * cy);
+    let cx = cos(ax);
+    let sx = sin(ax);
+    return vec3<f32>(v1.x, v1.y * cx - v1.z * sx, v1.y * sx + v1.z * cx);
+}
 
 @fragment
 fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let raw_uv = vec2<f32>(frag.x / u.resolution.x, 1.0 - frag.y / u.resolution.y);
     let uv = psp_uv(raw_uv);
     let aspect = u.resolution.x / u.resolution.y;
+    let p = vec2<f32>((uv.x - 0.5) * aspect, uv.y - 0.5);
+
     let t = u.time;
-    let react = max(0.35, u.reactivity);
+    let react = max(0.45, u.reactivity);
     let bass = u.audio.x * react;
     let mid = u.audio.y * react;
     let high = u.audio.z * react;
+    let energy = clamp(bass * 0.55 + mid * 0.45 + high * 0.25, 0.0, 1.2);
 
-    // Subtle shifting vortex center (slightly off-center like the PPSSPP Mode 3 captures).
-    let center = vec2<f32>(0.62 + 0.10 * sin(t * 0.22), 0.58 + 0.08 * cos(t * 0.19));
-    let p = vec2<f32>((uv.x - center.x) * aspect, uv.y - center.y);
-    let r = length(p);
-    let ang = atan2(p.y, p.x);
+    // Measured PSP Mode 3 diagonal emerald-pine gradient (dark pine bottom-left -> rich teal-green top-right).
+    let diag = clamp(uv.x * 0.45 + uv.y * 0.65, 0.0, 1.0);
+    var col = mix(vec3<f32>(0.035, 0.125, 0.075), vec3<f32>(0.115, 0.365, 0.265), smoothstep(0.0, 1.0, diag));
 
-    // Deep emerald-teal nebula backdrop.
-    var col = mix(vec3<f32>(0.02, 0.07, 0.05), vec3<f32>(0.06, 0.20, 0.14), exp(-r * 1.8));
-    let neb_n = fbm(p * 3.5 + vec2<f32>(t * 0.08, -t * 0.05));
-    col += vec3<f32>(0.08, 0.30, 0.20) * neb_n * exp(-r * 1.2) * (0.7 + mid * 0.6);
+    // Drifting 3D emitter origin (upper-right / center-right bias observed in PPSSPP captures).
+    let emit_xy = vec2<f32>(0.14 * sin(t * 0.31 + 0.6) + 0.08, 0.10 * cos(t * 0.27) + 0.05);
 
-    // Spiralling streams of luminous particles flowing outward from the bright core.
-    var particles = 0.0;
-    for (var layer = 0; layer < 3; layer++) {
-        let fl = f32(layer);
-        let twist = 4.2 + fl * 1.4;
-        let flow = t * (0.45 + fl * 0.18 + bass * 0.25);
-        // Polar grid warped into logarithmic spiral arms.
-        let spiral_a = (ang + r * twist - flow * 0.6) * (6.0 + fl * 3.0) / 6.28318;
-        let spiral_r = log(r + 0.06) * (5.5 + fl * 2.0) - flow;
-        let grid = vec2<f32>(spiral_a * 4.0, spiral_r * 3.0);
-        let cell = vec2<i32>(floor(grid));
-        let f = fract(grid) - vec2<f32>(0.5);
+    // 11 curved 3D tentacle streams x 24 bokeh-ring sprites = 264 projected 3D sprites.
+    var ring_accum = vec3<f32>(0.0);
+    var core_accum = 0.0;
 
-        let rnd = rand2(cell, u32(layer) * 19u + 3u);
-        if (rnd > 0.35) {
-            let jitter = vec2<f32>(rand2(cell, 41u) - 0.5, rand2(cell, 42u) - 0.5) * 0.55;
-            let d = length(f - jitter);
-            let size = 0.16 + 0.18 * rand2(cell, 43u) + bass * 0.08;
-            let dot_v = exp(-d * d / (size * size * 0.22));
-            particles += dot_v * (0.28 + 0.45 * rnd) * smoothstep(1.35, 0.05, r);
+    for (var arm = 0; arm < 11; arm++) {
+        let fa = f32(arm);
+        let base_az = fa * 0.571198 + sin(fa * 1.9) * 0.28;
+        let base_el = cos(fa * 2.1) * 0.58;
+
+        for (var k = 0; k < 24; k++) {
+            let fk = f32(k);
+            let age = fract(fk / 24.0 - t * (0.22 + 0.10 * energy) + fa * 0.061);
+            let arc = age * 2.55;
+
+            let curl_az = base_az + age * (2.05 + 0.40 * sin(t * 0.42 + fa));
+            let curl_el = base_el + 0.48 * sin(age * 3.2 - t * 0.52 + fa);
+            let dir3 = vec3<f32>(cos(curl_el) * cos(curl_az), sin(curl_el), cos(curl_el) * sin(curl_az));
+
+            // Natural per-sprite spread + dramatic audio-driven nebula dispersion (`psp-vis-3` row 2 & `still03.png`).
+            let h1 = rand2(vec2<i32>(arm * 31 + k, k * 17), 9u) - 0.5;
+            let h2 = rand2(vec2<i32>(k * 23, arm * 13 + k), 11u) - 0.5;
+            let h3 = rand2(vec2<i32>(arm * 7 + k, k * 41), 13u) - 0.5;
+            let base_spread = 0.07 * age;
+            let audio_puff = energy * (0.35 + 0.85 * age);
+            var pos3 = dir3 * (0.025 + arc * 0.43) + vec3<f32>(h1, h2, h3) * (base_spread + audio_puff);
+            pos3 = rot3_yx(pos3, t * 0.34, 0.42 * sin(t * 0.23));
+
+            let z_cam = 1.45 - pos3.z;
+            let proj = emit_xy + pos3.xy / max(z_cam, 0.35);
+            let d = length(p - proj);
+
+            // Depth-of-field sprite radius: closer & older sprites expand into soft translucent bokeh rings!
+            let radius = (0.016 + age * 0.030 + energy * 0.012) / max(z_cam * 0.85, 0.45);
+            if (d < radius * 1.65) {
+                let norm_d = d / radius;
+                // Signature PSP Mode 3 hollow bokeh-ring profile (`○` soft rim + translucent disc fill).
+                let disc = smoothstep(1.12, 0.65, norm_d) * 0.32;
+                let rim = exp(-pow((norm_d - 0.82) / 0.22, 2.0)) * 0.72;
+                let fade = sin(age * 3.14159265) * smoothstep(1.0, 0.12, age * 0.85);
+                let sprite = (disc + rim) * fade;
+
+                // Warm cream-yellow near emitter, cooling to soft mint/chartreuse-sage outward.
+                let tint = mix(vec3<f32>(1.0, 0.98, 0.76), vec3<f32>(0.58, 0.88, 0.62), smoothstep(0.05, 0.75, age));
+                ring_accum += tint * sprite * 0.26;
+                core_accum += smoothstep(0.25, 0.0, age) * sprite * 0.18;
+            }
         }
     }
 
-    // Bright warm-white core glow.
-    let core = exp(-r * r * 38.0) * (1.0 + bass * 0.6);
-    col += vec3<f32>(0.55, 0.92, 0.72) * particles * (0.65 + high * 0.55);
-    col += vec3<f32>(0.95, 1.0, 0.88) * (core + particles * particles * 0.18);
+    // Soft glowing cream-white emitter heart where all streams originate.
+    let d_emit = length(p - emit_xy);
+    let emitter_glow = exp(-d_emit * d_emit * 42.0) * (0.55 + bass * 0.45);
 
-    col *= 0.55 + u.intensity * 0.60;
+    col += ring_accum * (0.80 + u.intensity * 0.55);
+    col += vec3<f32>(1.0, 0.99, 0.82) * (emitter_glow + core_accum) * (0.75 + u.intensity * 0.45);
+
     col = hue_shift(col, u.hue);
     return vec4<f32>(psp_quantize(col), 1.0);
 }

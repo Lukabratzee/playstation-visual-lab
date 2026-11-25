@@ -130,8 +130,12 @@ impl State {
 
         let scene = psvl_scenes::create(scene_id, &gpu.device, gpu.config.format);
         let egui = EguiLayer::new(&window, &gpu);
-        let clock =
-            if cli.fixed_step { AnimationClock::fixed_step(60, cli.seed) } else { AnimationClock::real_time(cli.seed) };
+        let live_seed = if cli.fixed_step || cli.seed_explicit { cli.seed } else { fresh_time_seed() };
+        let clock = if cli.fixed_step {
+            AnimationClock::fixed_step(60, live_seed)
+        } else {
+            AnimationClock::real_time(live_seed)
+        };
 
         let (source, source_error) = open_source(cli.source);
         let sample_rate = source.as_ref().map_or(DEFAULT_SAMPLE_RATE, |s| s.sample_rate());
@@ -261,6 +265,9 @@ impl State {
         if self.controls.scene != self.scene_id {
             self.scene_id = self.controls.scene;
             self.scene = psvl_scenes::create(self.scene_id, &self.gpu.device, self.gpu.config.format);
+            if matches!(self.clock.mode(), psvl_core::ClockMode::RealTime) {
+                self.clock = AnimationClock::real_time(fresh_time_seed());
+            }
             let info = self.scene_id.info();
             self.show_toast(format!(
                 "{} \u{b7} {} ({}/{})",
@@ -285,7 +292,11 @@ impl State {
             self.show_toast(if self.clock.is_paused() { "Paused" } else { "Resumed" });
         }
         if std::mem::take(&mut self.controls.restart) {
-            self.clock.reset();
+            if matches!(self.clock.mode(), psvl_core::ClockMode::RealTime) {
+                self.clock = AnimationClock::real_time(fresh_time_seed());
+            } else {
+                self.clock.reset();
+            }
             self.scene.reset();
             self.analyzer.reset();
             self.show_toast("Restarted");
@@ -505,6 +516,13 @@ impl State {
             self.gpu.info.name,
         );
     }
+}
+
+fn fresh_time_seed() -> u64 {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0x5053_564C_u64, |d| d.as_nanos() as u64);
+    nanos ^ (nanos >> 29).wrapping_mul(0x9E37_79B9_7F4A_7C15)
 }
 
 fn open_source(choice: SourceChoice) -> (Option<Box<dyn AudioSource>>, Option<String>) {

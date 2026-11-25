@@ -56,6 +56,7 @@ pub struct Cli {
     pub fullscreen: bool,
     pub fixed_step: bool,
     pub seed: u64,
+    pub seed_explicit: bool,
     pub frames: Option<u64>,
     pub snapshot: Option<PathBuf>,
     pub lose_device_at: Option<u64>,
@@ -71,6 +72,7 @@ impl Default for Cli {
             fullscreen: false,
             fixed_step: false,
             seed: DEFAULT_SEED,
+            seed_explicit: false,
             frames: None,
             snapshot: None,
             lose_device_at: None,
@@ -119,7 +121,10 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Option<Cli>, Str
                     other => return Err(format!("unknown --mode `{other}`")),
                 });
             }
-            "--seed" => cli.seed = number("--seed", &value("--seed")?)?,
+            "--seed" => {
+                cli.seed = number("--seed", &value("--seed")?)?;
+                cli.seed_explicit = true;
+            }
             "--frames" => cli.frames = Some(number("--frames", &value("--frames")?)?),
             "--snapshot" => cli.snapshot = Some(PathBuf::from(value("--snapshot")?)),
             "--debug-lose-device-at" => {

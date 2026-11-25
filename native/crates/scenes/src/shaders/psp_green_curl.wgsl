@@ -46,8 +46,9 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         let pt_a = anchor + spine.xy * z_scale + normal2 * sep;
         let pt_b = anchor + spine.xy * z_scale - normal2 * sep;
 
-        let head = 1.0 - fi;
-        let fade = pow(head, 1.35);
+        let head = max(1.0 - fi, 0.0);
+        // Avoid `pow(0.0, y)` which evaluates via `exp2(y * log2(0.0))` and yields NaN on Metal!
+        let fade = head * sqrt(head);
         let r_a = (0.0065 + 0.0085 * head) * z_scale;
         let r_b = (0.0050 + 0.0065 * head) * z_scale;
 

@@ -133,11 +133,27 @@ impl Analyzer {
             *cur += (target - *cur) * alpha;
         }
 
-        // 64-sample waveform slice from the newest 512 PCM samples (~10.7 ms @ 48 kHz).
-        let wave_start = FFT_SIZE.saturating_sub(512);
+        // 64-sample phase-triggered & temporally smoothed waveform slice (~10.7 ms @ 48 kHz)
+        // so oscilloscope visualisers lock smoothly onto musical pitch instead of jumping randomly in phase.
+        let search_start = FFT_SIZE.saturating_sub(1536);
+        let search_end = FFT_SIZE.saturating_sub(513);
+        let mut trigger = search_end;
+        let mut best_slope = 0.0_f32;
+        for idx in search_start..search_end {
+            let a = samples[idx];
+            let b = samples[idx + 1];
+            if a.is_finite() && b.is_finite() && a <= 0.0 && b > 0.0 {
+                let slope = b - a;
+                if slope > best_slope {
+                    best_slope = slope;
+                    trigger = idx;
+                }
+            }
+        }
         for (i, dst) in self.frame.waveform.iter_mut().enumerate() {
-            let raw = samples[wave_start + i * 8];
-            *dst = if raw.is_finite() { raw.clamp(-1.0, 1.0) } else { 0.0 };
+            let raw = samples[trigger + i * 8];
+            let clean = if raw.is_finite() { raw.clamp(-1.0, 1.0) } else { 0.0 };
+            *dst = *dst * 0.42 + clean * 0.58;
         }
 
         self.frame.timestamp = timestamp;

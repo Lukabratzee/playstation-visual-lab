@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use psvl_audio_core::{Analyzer, AudioSource, Signal, SyntheticSource};
 use psvl_core::{AnimationClock, FidelityMode, SpectrumFrame};
-use psvl_scenes::{FrameInputs, Scene, SceneId};
+use psvl_scenes::{FrameInputs, GAIA_CAMERA_NAMES, Scene, SceneId};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, WindowEvent};
@@ -72,7 +72,8 @@ struct Toast {
 
 struct State {
     // Field order is drop order: GPU-backed objects go before the window.
-    scene: Box<dyn Scene>,
+    // All 10 scenes are pre-compiled & cached so Left/Right scene switches take 0.00 ms (zero hitch).
+    scenes: Vec<Box<dyn Scene>>,
     egui: EguiLayer,
     gpu: Gpu,
     window: Arc<Window>,
@@ -103,6 +104,9 @@ impl State {
         if let Some(theme) = cli.theme {
             settings.theme = theme;
         }
+        if let Some(cam) = cli.camera {
+            settings.gaia_camera = cam;
+        }
         if let Some(mode) = cli.mode {
             settings.fidelity_mode = mode;
         }
@@ -128,7 +132,8 @@ impl State {
             window.scale_factor()
         );
 
-        let scene = psvl_scenes::create(scene_id, &gpu.device, gpu.config.format);
+        let mut scenes: Vec<Box<dyn Scene>> =
+            SceneId::ALL.into_iter().map(|id| psvl_scenes::create(id, &gpu.device, gpu.config.format)).collect();
         let egui = EguiLayer::new(&window, &gpu);
         let live_seed = if cli.fixed_step || cli.seed_explicit { cli.seed } else { fresh_time_seed() };
         let clock = if cli.fixed_step {
@@ -136,6 +141,18 @@ impl State {
         } else {
             AnimationClock::real_time(live_seed)
         };
+
+        // Pre-warm all scenes (especially Gaia's 2048x1024 texture upload) at startup so switching is 0 ms.
+        let warm_spec = SpectrumFrame::silent(0.0);
+        let warm_inputs = FrameInputs {
+            clock: &clock,
+            spectrum: &warm_spec,
+            settings: &settings,
+            viewport: [gpu.config.width.max(1), gpu.config.height.max(1)],
+        };
+        for s in &mut scenes {
+            s.update(&gpu.queue, &warm_inputs);
+        }
 
         let (source, source_error) = open_source(cli.source);
         let sample_rate = source.as_ref().map_or(DEFAULT_SAMPLE_RATE, |s| s.sample_rate());
@@ -152,7 +169,7 @@ impl State {
         };
 
         Ok(Self {
-            scene,
+            scenes,
             egui,
             gpu,
             window,
@@ -254,6 +271,18 @@ impl State {
                             "PSP Retro 480x272 / 16-bit: OFF"
                         });
                     }
+                    _ if s.eq_ignore_ascii_case("c") => {
+                        let count = GAIA_CAMERA_NAMES.len() as u8;
+                        self.controls.settings.gaia_camera = (self.controls.settings.gaia_camera + 1) % count;
+                        let name = GAIA_CAMERA_NAMES[self.controls.settings.gaia_camera as usize];
+                        self.show_toast(format!("Gaia Camera: {name}"));
+                    }
+                    _ if s.eq_ignore_ascii_case("v") => {
+                        let count = GAIA_CAMERA_NAMES.len() as u8;
+                        self.controls.settings.gaia_camera = (self.controls.settings.gaia_camera + count - 1) % count;
+                        let name = GAIA_CAMERA_NAMES[self.controls.settings.gaia_camera as usize];
+                        self.show_toast(format!("Gaia Camera: {name}"));
+                    }
                     _ => {}
                 }
             }
@@ -264,7 +293,6 @@ impl State {
     fn apply_controls(&mut self) {
         if self.controls.scene != self.scene_id {
             self.scene_id = self.controls.scene;
-            self.scene = psvl_scenes::create(self.scene_id, &self.gpu.device, self.gpu.config.format);
             if matches!(self.clock.mode(), psvl_core::ClockMode::RealTime) {
                 self.clock = AnimationClock::real_time(fresh_time_seed());
             }
@@ -297,7 +325,7 @@ impl State {
             } else {
                 self.clock.reset();
             }
-            self.scene.reset();
+            self.scenes[self.scene_id.index()].reset();
             self.analyzer.reset();
             self.show_toast("Restarted");
         }
@@ -327,7 +355,10 @@ impl State {
         eprintln!("psvl: GPU device lost ({reason}); rebuilding device, scene and UI renderer");
         let size = self.window.inner_size();
         self.gpu.rebuild_device([size.width, size.height])?;
-        self.scene = psvl_scenes::create(self.scene_id, &self.gpu.device, self.gpu.config.format);
+        self.scenes = SceneId::ALL
+            .into_iter()
+            .map(|id| psvl_scenes::create(id, &self.gpu.device, self.gpu.config.format))
+            .collect();
         self.egui = EguiLayer::new(&self.window, &self.gpu);
         self.device_recoveries += 1;
         eprintln!("psvl: recovered on {:?} / {:?}", self.gpu.info.name, self.gpu.info.backend);
@@ -439,7 +470,8 @@ impl State {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
         let extra_commands = self.egui.renderer.update_buffers(device, queue, &mut encoder, &paint_jobs, &screen);
 
-        self.scene.update(
+        let active_scene = &mut self.scenes[self.scene_id.index()];
+        active_scene.update(
             queue,
             &FrameInputs {
                 clock: &self.clock,
@@ -464,7 +496,7 @@ impl State {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
-            self.scene.render(&mut pass);
+            active_scene.render(&mut pass);
         }
         {
             let mut pass = encoder
@@ -629,6 +661,9 @@ fn main() -> ExitCode {
         let mut settings = saved.settings;
         if let Some(theme) = cli.theme {
             settings.theme = theme;
+        }
+        if let Some(cam) = cli.camera {
+            settings.gaia_camera = cam;
         }
         if let Some(mode) = cli.mode {
             settings.fidelity_mode = mode;

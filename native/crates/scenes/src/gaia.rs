@@ -238,6 +238,8 @@ impl Scene for GaiaScene {
         if settings.fidelity_mode == FidelityMode::Authentic {
             flags |= 2;
         }
+        // Bits 8..15 carry `gaia_camera` (`0` = Auto-cycle all 8 RPCS3 angles, `1..=8` = locked angle).
+        flags |= u32::from(settings.gaia_camera) << 8;
 
         let uniforms = SceneUniforms {
             resolution: [inputs.viewport[0].max(1) as f32, inputs.viewport[1].max(1) as f32],

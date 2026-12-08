@@ -17,6 +17,7 @@ OPTIONS:
                                              psp/bars, psp/green-curl, psp/paper-ripple)
   --theme <name>                             Theme colour (original, silver, gold, lightgreen, pink,
                                              green, violet, teal, blue, purple, amber, brown, red)
+  --camera <0..8>                            Gaia camera angle (0 = auto cycle, 1..8 = lock angle)
   --source <live|mic|off|silence|tone|pulse|sweep>
                                              Audio source to analyse (default: live)
   --mode <authentic|enhanced>                Fidelity profile (default: enhanced)
@@ -34,10 +35,10 @@ ENVIRONMENT:
 
 KEYS:
   Left/Right   Previous / Next visualiser    1-9, 0   Jump to visualiser 1-10
-  Up/Down      Previous / Next theme colour  [ / ]    Audio sensitivity -/+
+  Up/Down      Previous / Next theme colour  C / V    Next / Prev Gaia camera angle
   F            Fullscreen (Esc exits)        H        Show / hide control panel
   M            Authentic / Enhanced mode     P        PSP Retro 480x272 / 16-bit toggle
-  Space        Pause / resume                R        Restart animation";
+  [ / ]        Audio sensitivity -/+         Space/R  Pause / Restart animation";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SourceChoice {
@@ -51,6 +52,7 @@ pub enum SourceChoice {
 pub struct Cli {
     pub scene: Option<SceneId>,
     pub theme: Option<ThemeColor>,
+    pub camera: Option<u8>,
     pub source: SourceChoice,
     pub mode: Option<FidelityMode>,
     pub fullscreen: bool,
@@ -67,6 +69,7 @@ impl Default for Cli {
         Self {
             scene: None,
             theme: None,
+            camera: None,
             source: SourceChoice::LiveSystem,
             mode: None,
             fullscreen: false,
@@ -101,6 +104,13 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Option<Cli>, Str
                     .find(|t| format!("{t:?}").eq_ignore_ascii_case(&raw))
                     .ok_or_else(|| format!("unknown --theme `{raw}`"))?;
                 cli.theme = Some(found);
+            }
+            "--camera" => {
+                let cam = number("--camera", &value("--camera")?)?;
+                if cam > 8 {
+                    return Err(format!("--camera expects 0..=8, got `{cam}`"));
+                }
+                cli.camera = Some(cam as u8);
             }
             "--source" => {
                 cli.source = match value("--source")?.as_str() {

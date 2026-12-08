@@ -1,12 +1,15 @@
-// PS3 Gaia ("Planetary Earth") — 3D perspective ray-traced Earth + Multi-Shot Sweeping Director.
+// PS3 Gaia ("Planetary Earth") — 3D perspective ray-traced Earth with all 8 RPCS3 camera angles.
 //
-// Implements the 4 distinct sweeping camera vignettes observed across the RPCS3 Gaia video captures:
-//   Shot 0: Low-Orbit Sun-Glint & Hurricane Sweep (`still01.png`)
-//   Shot 1: Grazing Twilight Terminator & Night City Lights Glide (`gaia_sweep_dark_and_long.png`)
-//   Shot 2: Backlit Solar Eclipse Crescent with Orbiting Moon & Corona Flare (`gaia_sweep_pulse.png`)
-//   Shot 3: High-Orbit Distant Blue Marble Drift (`ps3-vis-gaia` row 3)
-// Shots are shuffled pseudo-randomly from `u.seed` without back-to-back repeats, cross-fading cleanly
-// through black every 26 seconds just like the PS3 visualiser.
+// Camera angles matched directly against all 11 RPCS3 Gaia recordings (`all_11_gaia_takes.png`):
+//   0 (Auto): Non-repeating seeded PS3 sequence across all 8 angles (26s each, fading through black)
+//   1: Earthrise Horizon (Row 2 — rising up from the bottom edge of starry space)
+//   2: Pacific Solar Glint Macro (Row 4 — wide centered low-orbit horizon with blazing ocean glint)
+//   3: Solar Eclipse & Orbiting Moon (Row 5 — backlit crescent, drifting Moon, golden-sapphire corona)
+//   4: Twilight Terminator Glide (Rows 7 & 8 — left-limb close-up, dusty-rose clouds into city lights)
+//   5: Upper-Right Crescent (Row 3 — medium-close crescent hanging in upper-right quadrant)
+//   6: Lower-Left Setting Limb (Row 6 — sunlit curved limb nestled in bottom-left corner)
+//   7: Sahara & Mediterranean Overhead (Row 11 — full-width macro looking down over continents & clouds)
+//   8: Distant Blue Marble (Rows 1 & 9 — high-orbit whole Earth floating in upper-right space)
 
 @group(0) @binding(1) var t_day: texture_2d<f32>;
 @group(0) @binding(2) var t_masks: texture_2d<f32>;
@@ -15,6 +18,7 @@
 const PI: f32 = 3.14159265359;
 const TAU: f32 = 6.28318530718;
 const SHOT_SECONDS: f32 = 26.0;
+const NUM_SHOTS: u32 = 8u;
 
 fn rot_x(v: vec3<f32>, a: f32) -> vec3<f32> {
     let c = cos(a);
@@ -61,16 +65,15 @@ fn aces_tonemap(x: vec3<f32>) -> vec3<f32> {
     return clamp(aces_raw(max(x, vec3<f32>(0.0))) / aces_raw(vec3<f32>(3.0)), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
-// Non-repeating seeded shot selector: guarantees every transition switches to a fresh camera angle.
 fn pick_shot(slot: u32, seed: u32) -> u32 {
-    var prev = pcg(seed ^ 0x9E3779B9u) % 4u;
+    var prev = pcg(seed ^ 0x9E3779B9u) % NUM_SHOTS;
     if (slot == 0u) {
         return prev;
     }
     let steps = min(slot, 64u);
     for (var s = 1u; s <= steps; s++) {
-        let step_val = 1u + (pcg(seed ^ (s * 747796405u)) % 3u);
-        prev = (prev + step_val) % 4u;
+        let step_val = 1u + (pcg(seed ^ (s * 747796405u)) % (NUM_SHOTS - 1u));
+        prev = (prev + step_val) % NUM_SHOTS;
     }
     return prev;
 }
@@ -86,58 +89,98 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let bass = u.audio.x * react;
     let high = u.audio.z * react;
 
-    let slot = u32(floor(max(t, 0.0) / SHOT_SECONDS));
-    let local_t = fract(max(t, 0.0) / SHOT_SECONDS) * SHOT_SECONDS;
-    let p = local_t / SHOT_SECONDS; // 0..1 progress within current sweeping vignette
-    let shot = pick_shot(slot, u.seed);
-    let shot_rng = f32(pcg(u.seed ^ (slot * 2654435761u)) & 0xFFFFu) / 65535.0;
+    // `gaia_camera` unpacked from bits 8..15 of `u.flags`: 0 = Auto, 1..=8 = manual locked angle.
+    let manual_cam = (u.flags >> 8u) & 0xFFu;
+    var shot: u32 = 0u;
+    var p: f32 = 0.5;
+    var shot_fade: f32 = 1.0;
+    var lon_spin_t: f32 = t;
+    var shot_rng: f32 = 0.0;
 
-    // Smooth fade-in from black and fade-out to black between vignettes (except t=0 starts visible).
-    let fade_in = select(smoothstep(0.0, 2.2, local_t), 1.0, slot == 0u && local_t < 2.2);
-    let fade_out = smoothstep(SHOT_SECONDS, SHOT_SECONDS - 2.2, local_t);
-    let shot_fade = fade_in * fade_out;
+    if (manual_cam >= 1u && manual_cam <= NUM_SHOTS) {
+        shot = manual_cam - 1u;
+        // Smooth, gentle continuous drift back-and-forth without ever fading to black!
+        p = 0.5 - 0.5 * cos(t * 0.075);
+        shot_fade = 1.0;
+        lon_spin_t = t;
+    } else {
+        let slot = u32(floor(max(t, 0.0) / SHOT_SECONDS));
+        let local_t = fract(max(t, 0.0) / SHOT_SECONDS) * SHOT_SECONDS;
+        p = local_t / SHOT_SECONDS;
+        shot = pick_shot(slot, u.seed);
+        shot_rng = f32(pcg(u.seed ^ (slot * 2654435761u)) & 0xFFFFu) / 65535.0;
+        let fade_in = select(smoothstep(0.0, 2.2, local_t), 1.0, slot == 0u && local_t < 2.2);
+        let fade_out = smoothstep(SHOT_SECONDS, SHOT_SECONDS - 2.2, local_t);
+        shot_fade = fade_in * fade_out;
+        lon_spin_t = local_t;
+    }
 
-    // Default camera & sun parameters, specialised per vignette below.
-    var ro = vec3<f32>(-0.24, -0.10, 1.50);
-    var aim_pt = vec3<f32>(-0.10, 0.05, 0.0);
-    var roll = 0.06;
+    var ro = vec3<f32>(0.0, 0.0, 1.65);
+    var aim_pt = vec3<f32>(0.0, 0.0, 0.0);
+    var roll = 0.0;
     var focal = 1.72;
-    var sun_dir = normalize(vec3<f32>(-0.94, -0.28, 0.14));
-    var surf_lon = 0.30 + shot_rng * 0.65 - local_t * 0.0036;
-    var cloud_lon = 0.15 + shot_rng * 0.65 - local_t * 0.0050;
+    var sun_dir = normalize(vec3<f32>(-0.92, -0.25, 0.20));
+    var surf_lon = 0.28 + shot_rng * 0.65 - lon_spin_t * 0.0038;
+    var cloud_lon = 0.14 + shot_rng * 0.65 - lon_spin_t * 0.0052;
     var show_eclipse_corona = false;
 
     if (shot == 0u) {
-        // Shot 0: Low-Earth-Orbit Sun-Glint & Cyclone Sweep (`still01.png`).
-        // Camera skims sideways & slightly upward across the sunlit ocean horizon.
-        ro = vec3<f32>(mix(-0.30, -0.14, p), mix(-0.18, 0.04, p), mix(1.52, 1.44, p));
-        aim_pt = vec3<f32>(mix(-0.14, 0.02, p), mix(0.02, 0.14, p), 0.0);
-        roll = 0.08;
-        sun_dir = normalize(vec3<f32>(-0.95, mix(-0.32, -0.16, p), 0.15));
+        // Angle 1: Earthrise Horizon (Row 2 of `all_11_gaia_takes.png`)
+        // Glowing northern crescent rising up from the bottom edge of pitch-black space!
+        ro = vec3<f32>(0.02, mix(0.62, 0.28, p), mix(1.92, 1.64, p));
+        aim_pt = vec3<f32>(0.0, mix(0.92, 0.42, p), 0.0);
+        roll = 0.02;
+        sun_dir = normalize(vec3<f32>(0.18, mix(-0.85, -0.45, p), 0.35));
     } else if (shot == 1u) {
-        // Shot 1: Grazing Twilight Terminator & City Lights Glide (`gaia_sweep_dark_and_long.png`).
-        // Earth sits upper-right with its curved crescent limb sweeping diagonally down-right into night.
-        ro = vec3<f32>(mix(-0.36, -0.22, p), mix(-0.24, -0.06, p), mix(1.58, 1.46, p));
-        aim_pt = vec3<f32>(mix(0.22, 0.10, p), mix(0.24, 0.08, p), 0.0);
-        roll = -0.10;
-        sun_dir = normalize(vec3<f32>(-0.90, 0.18, -0.38));
+        // Angle 2: Pacific Solar Glint Macro (Row 4 — wide centered close-up filling 16:9 width!)
+        ro = vec3<f32>(mix(-0.05, 0.06, p), mix(0.14, 0.22, p), mix(1.32, 1.27, p));
+        aim_pt = vec3<f32>(0.0, mix(0.22, 0.28, p), 0.0);
+        roll = -0.03;
+        focal = 1.62;
+        sun_dir = normalize(vec3<f32>(mix(-0.42, -0.58, p), -0.68, 0.52));
     } else if (shot == 2u) {
-        // Shot 2: Backlit Eclipse Crescent + Orbiting Moon + Solar Corona (`gaia_sweep_pulse.png`).
-        // Distant dark Earth silhouetted in starry space with a razor-thin copper-to-cyan backlit rim!
-        ro = vec3<f32>(mix(0.10, -0.08, p), mix(0.04, -0.06, p), mix(4.8, 4.1, p));
+        // Angle 3: Backlit Solar Eclipse Crescent + Orbiting Moon + Corona (Row 5)
+        ro = vec3<f32>(mix(0.10, -0.08, p), mix(0.04, -0.06, p), mix(4.7, 4.0, p));
         aim_pt = vec3<f32>(0.08, -0.04, 0.0);
         roll = 0.04;
         focal = 1.85;
-        sun_dir = normalize(vec3<f32>(mix(0.42, 0.28, p), mix(-0.26, -0.42, p), -0.86));
+        sun_dir = normalize(vec3<f32>(mix(0.44, 0.26, p), mix(-0.24, -0.44, p), -0.86));
         show_eclipse_corona = true;
+    } else if (shot == 3u) {
+        // Angle 4: Grazing Twilight Terminator Glide (Rows 7 & 8 — curved left limb, dusty-rose sunset clouds -> night cities)
+        ro = vec3<f32>(mix(-0.34, -0.22, p), mix(-0.20, -0.06, p), mix(1.56, 1.46, p));
+        aim_pt = vec3<f32>(mix(0.24, 0.12, p), mix(0.22, 0.10, p), 0.0);
+        roll = -0.10;
+        sun_dir = normalize(vec3<f32>(-0.90, 0.16, -0.40));
+    } else if (shot == 4u) {
+        // Angle 5: Upper-Right Crescent Terminator (Row 3 — medium-close crescent in upper-right corner!)
+        ro = vec3<f32>(mix(-0.42, -0.32, p), mix(-0.36, -0.24, p), mix(2.15, 1.95, p));
+        aim_pt = vec3<f32>(-0.48, -0.32, 0.0);
+        roll = 0.14;
+        focal = 1.72;
+        sun_dir = normalize(vec3<f32>(0.86, -0.32, 0.38));
+    } else if (shot == 5u) {
+        // Angle 6: Lower-Left Setting Limb (Row 6 — sunlit planet nestled in bottom-left quadrant!)
+        ro = vec3<f32>(mix(0.52, 0.62, p), mix(0.42, 0.54, p), mix(2.25, 2.55, p));
+        aim_pt = vec3<f32>(0.68, 0.46, 0.0);
+        roll = -0.12;
+        focal = 1.78;
+        sun_dir = normalize(vec3<f32>(0.68, 0.42, 0.58));
+    } else if (shot == 6u) {
+        // Angle 7: Sahara & Mediterranean Overhead Macro (Row 11 — full-width sunlit continent & cloud vista!)
+        surf_lon = 0.52 - lon_spin_t * 0.0034; // Prime meridian / Sahara / Europe centered!
+        ro = vec3<f32>(0.0, mix(0.28, 0.16, p), mix(1.56, 1.50, p));
+        aim_pt = vec3<f32>(0.0, mix(0.32, 0.22, p), 0.0);
+        roll = 0.04;
+        focal = 1.58;
+        sun_dir = normalize(vec3<f32>(-0.22, 0.48, 0.85));
     } else {
-        // Shot 3: High-Orbit Distant Blue Marble Rising (`ps3-vis-gaia` row 3).
-        // Sunlit 3/4 Earth floating gracefully in the upper-right quadrant of vast black space.
-        ro = vec3<f32>(mix(-0.55, -0.35, p), mix(-0.42, -0.18, p), mix(3.85, 2.95, p));
-        aim_pt = vec3<f32>(mix(-0.52, -0.32, p), mix(-0.28, -0.12, p), 0.0);
-        roll = 0.12;
-        focal = 1.75;
-        sun_dir = normalize(vec3<f32>(-0.78, 0.26, 0.56));
+        // Angle 8: High-Orbit Distant Blue Marble (Rows 1 & 9 — whole sunlit marble in upper-right space!)
+        ro = vec3<f32>(mix(-0.62, -0.48, p), mix(-0.38, -0.26, p), mix(4.25, 3.65, p));
+        aim_pt = vec3<f32>(mix(-0.78, -0.62, p), mix(-0.44, -0.34, p), 0.0);
+        roll = 0.08;
+        focal = 1.80;
+        sun_dir = normalize(vec3<f32>(-0.55, 0.34, 0.76));
     }
 
     let fwd = normalize(aim_pt - ro);
@@ -146,7 +189,6 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let up = cross(right, fwd);
     let rd = normalize(fwd * focal + right * ndc.x + up * ndc.y);
 
-    // Pinpoint starfield in pitch-black space.
     var col = vec3<f32>(0.0008, 0.0012, 0.0020);
     let star_grid = uv * vec2<f32>(250.0, 140.0);
     let s_cell = vec2<i32>(floor(star_grid));
@@ -159,15 +201,12 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         col += vec3<f32>(0.86, 0.91, 1.0) * exp(-sd * sd * 250.0) * mag * 0.52;
     }
 
-    // In Shot 2 (`gaia_sweep_pulse.png`), add the warm amber + sapphire solar corona glow in the bottom-right
-    // and the tiny bright orbiting Moon drifting past Earth!
     if (show_eclipse_corona) {
         let flare_uv = vec2<f32>(0.88, mix(0.08, -0.02, p));
         let fd = length((uv - flare_uv) * vec2<f32>(aspect, 1.0));
         col += vec3<f32>(0.32, 0.52, 0.95) * exp(-fd * fd * 14.0) * 0.85;
         col += vec3<f32>(0.95, 0.62, 0.18) * exp(-fd * fd * 4.2) * 0.42;
 
-        // Orbiting Moon sphere (`r = 0.042`) to the right of Earth (`gaia_sweep_pulse.png`!).
         let moon_pos = vec3<f32>(mix(0.62, 0.82, p), mix(-0.04, -0.46, p), -0.35);
         let moon_hit = intersect_sphere(ro - moon_pos, rd, 0.036);
         if (moon_hit.x > 0.0) {
@@ -222,15 +261,15 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         let half_v = normalize(sun_dir + view_dir);
         let ndh = max(dot(n_world, half_v), 0.0);
         let vdh = max(dot(view_dir, half_v), 0.0);
-        let fresnel_water = 0.04 + 0.96 * pow(1.0 - vdh, 4.0);
+        let fresnel_water = 0.08 + 0.92 * pow(1.0 - vdh, 3.6);
         let swell = 0.55 + 0.90 * smoothstep(0.32, 0.72, fbm(uv_surf * vec2<f32>(140.0, 70.0) + vec2<f32>(t * 0.03, 0.0)));
-        let spec_core = pow(ndh, 130.0) * 14.0 * swell;
-        let spec_sheen = pow(ndh, 36.0) * 0.65 * swell;
+        let spec_core = pow(ndh, 110.0) * 15.0 * swell;
+        let spec_sheen = pow(ndh, 30.0) * 0.75 * swell;
         let sun_glint = (spec_core + spec_sheen)
             * fresnel_water
             * water_mask
             * shadow_factor
-            * (1.0 - clouds * 0.92)
+            * (1.0 - clouds * 0.90)
             * smoothstep(-0.02, 0.22, ndl);
 
         var planet = albedo * (0.0006 + day_lit * shadow_factor * 1.30);
@@ -238,7 +277,7 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
 
         let cloud_day = smoothstep(-0.12, 0.50, ndl) * cloud_relief;
         let cloud_tint = mix(vec3<f32>(0.86, 0.92, 1.0), vec3<f32>(0.88, 0.72, 0.77), twilight * 0.88);
-        let forward_bloom = pow(ndh, 28.0) * fresnel_water * smoothstep(-0.02, 0.24, ndl) * pow(clouds, 0.75) * 9.5;
+        let forward_bloom = pow(ndh, 24.0) * fresnel_water * smoothstep(-0.02, 0.24, ndl) * pow(clouds, 0.75) * 10.5;
         let cloud_col = cloud_tint * cloud_day * 1.25 + vec3<f32>(1.0, 0.86, 0.82) * forward_bloom;
         planet = mix(planet, cloud_col, clouds * 0.96);
 
@@ -249,7 +288,6 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         let city_vis = select(1.0, 0.25, show_eclipse_corona);
         planet += cities * night_mask * (1.0 - clouds * 0.45) * city_vis * (1.0 + bass * 0.4);
 
-        // Rayleigh limb: electric cyan-white in daylight, shifting toward copper-rose -> cyan in backlit eclipse!
         let limb = 1.0 - ndv;
         let sun_limb = smoothstep(-0.42, 0.32, ndl);
         let eclipse_warm = select(0.0, smoothstep(0.55, 0.0, p), show_eclipse_corona);

@@ -4,9 +4,11 @@
 //! RPCS3 and PPSSPP reference captures. None is derived from console firmware.
 
 mod gaia;
+mod nebula;
 mod shader_scene;
 
 use gaia::GaiaScene;
+use nebula::NebulaScene;
 use psvl_core::{AnimationClock, SceneSettings, SpectrumFrame};
 use shader_scene::{PaletteSystem, ShaderScene};
 
@@ -82,14 +84,14 @@ const INFOS: [SceneInfo; 10] = [
         title: "Canyon",
         system: "PS3",
         experimental: true,
-        description: "Dreamy multi-palette procedural ridge flythrough with audio-reactive crest glow and bokeh.",
+        description: "PS3 Music Visualiser #2: 3D canyon valley flight across 5 procedural worlds with glossy specular ridges.",
     },
     SceneInfo {
         id: "ps3/gaia",
         title: "Gaia",
         system: "PS3",
         experimental: true,
-        description: "Rotating 3D Earth in deep space with swirling clouds, atmospheric rim light, ocean glint, and night city lights.",
+        description: "PS3 Music Visualiser #3: 3D NASA Earth with all 8 RPCS3 camera angles (press C to pick or auto-cycle).",
     },
     SceneInfo {
         id: "psp/wave",
@@ -135,11 +137,24 @@ const INFOS: [SceneInfo; 10] = [
     },
     SceneInfo {
         id: "psp/paper-ripple",
-        title: "Paper Ripple (Mode 7)",
+        title: "Parchment (Mode 7)",
         system: "PSP",
         experimental: true,
-        description: "Warm sepia paper-textured surface with gentle audio-reactive organic light ripples.",
+        description: "Official PSP 6.61 Visual Player Mode 7: warm terracotta parchment with wandering hairline ink tendrils.",
     },
+];
+
+/// Selectable Gaia camera presets (`0` = Auto-cycle all 8 RPCS3 angles, `1..=8` = locked angle).
+pub const GAIA_CAMERA_NAMES: [&str; 9] = [
+    "Auto Cycle (All 8 PS3 Angles)",
+    "1 · Earthrise Horizon",
+    "2 · Pacific Solar Glint",
+    "3 · Solar Eclipse & Moon",
+    "4 · Twilight Terminator",
+    "5 · Upper-Right Crescent",
+    "6 · Lower-Left Setting Limb",
+    "7 · Sahara & Med Overhead",
+    "8 · Distant Blue Marble",
 ];
 
 impl SceneId {
@@ -205,11 +220,14 @@ impl SceneId {
 
 /// Build a scene's GPU resources for a render target of `target_format`.
 pub fn create(id: SceneId, device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Box<dyn Scene> {
-    if id == SceneId::Ps3Gaia {
-        return Box::new(GaiaScene::new(device, target_format));
+    match id {
+        SceneId::Ps3Gaia => Box::new(GaiaScene::new(device, target_format)),
+        SceneId::PspNebula => Box::new(NebulaScene::new(device, target_format)),
+        _ => {
+            let wgsl = id.full_wgsl();
+            Box::new(ShaderScene::new(id.info().id, &wgsl, id.palette_system(), device, target_format))
+        }
     }
-    let wgsl = id.full_wgsl();
-    Box::new(ShaderScene::new(id.info().id, &wgsl, id.palette_system(), device, target_format))
 }
 
 #[cfg(test)]

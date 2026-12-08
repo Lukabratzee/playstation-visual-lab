@@ -85,10 +85,20 @@ fn wave_at(idx: i32) -> f32 {
 }
 
 fn sample_wave(x_norm: f32) -> f32 {
+    // Smooth Catmull-Rom cubic interpolation across the 64 triggered PCM samples (eliminates polygonal kinks).
     let f = clamp(x_norm, 0.0, 1.0) * 63.0;
-    let i0 = i32(floor(f));
-    let i1 = min(i0 + 1, 63);
-    return mix(wave_at(i0), wave_at(i1), fract(f));
+    let i1 = i32(floor(f));
+    let t = fract(f);
+    let p0 = wave_at(max(i1 - 1, 0));
+    let p1 = wave_at(i1);
+    let p2 = wave_at(min(i1 + 1, 63));
+    let p3 = wave_at(min(i1 + 2, 63));
+    let t2 = t * t;
+    let t3 = t2 * t;
+    return 0.5 * ((2.0 * p1)
+        + (-p0 + p2) * t
+        + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2
+        + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3);
 }
 
 fn hue_shift(col: vec3<f32>, angle: f32) -> vec3<f32> {

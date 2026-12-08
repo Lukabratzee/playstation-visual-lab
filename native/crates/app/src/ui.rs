@@ -3,7 +3,7 @@
 use egui::{Align2, Color32, CornerRadius, Frame, Margin, RichText, Stroke};
 use psvl_audio_core::Signal;
 use psvl_core::{AnimationClock, ClockMode, FidelityMode, SceneSettings, SpectrumFrame, ThemeColor};
-use psvl_scenes::{SceneId, SceneInfo};
+use psvl_scenes::{GAIA_CAMERA_NAMES, SceneId, SceneInfo};
 
 use crate::cli::SourceChoice;
 
@@ -165,6 +165,31 @@ fn scene_picker(ui: &mut egui::Ui, controls: &mut Controls, diag: &Diagnostics<'
     });
 
     ui.label(RichText::new(diag.scene.description).small().weak());
+
+    if controls.scene == SceneId::Ps3Gaia {
+        ui.add_space(6.0);
+        let cam_count = GAIA_CAMERA_NAMES.len() as u8;
+        let cur = controls.settings.gaia_camera.min(cam_count - 1);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Gaia Camera (C)").strong());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("\u{25b6}").on_hover_text("Next angle (C)").clicked() {
+                    controls.settings.gaia_camera = (cur + 1) % cam_count;
+                }
+                if ui.small_button("\u{25c0}").on_hover_text("Previous angle (V)").clicked() {
+                    controls.settings.gaia_camera = (cur + cam_count - 1) % cam_count;
+                }
+            });
+        });
+        egui::ComboBox::from_id_salt("gaia_cam_combo")
+            .width(295.0)
+            .selected_text(GAIA_CAMERA_NAMES[cur as usize])
+            .show_ui(ui, |ui| {
+                for (idx, &label) in GAIA_CAMERA_NAMES.iter().enumerate() {
+                    ui.selectable_value(&mut controls.settings.gaia_camera, idx as u8, label);
+                }
+            });
+    }
 }
 
 fn theme_picker(ui: &mut egui::Ui, settings: &mut SceneSettings) {

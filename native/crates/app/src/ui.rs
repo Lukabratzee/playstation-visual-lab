@@ -1,6 +1,6 @@
-//! egui control panel, auto-hiding corner toast, and diagnostics.
+//! egui control panel and diagnostics.
 
-use egui::{Align2, Color32, CornerRadius, Frame, Margin, RichText, Stroke};
+use egui::{Color32, Frame, Margin, RichText};
 use psvl_audio_core::Signal;
 use psvl_core::{AnimationClock, ClockMode, FidelityMode, SceneSettings, SpectrumFrame, ThemeColor};
 use psvl_scenes::{GAIA_CAMERA_NAMES, SceneId, SceneInfo};
@@ -19,7 +19,7 @@ pub struct Controls {
     pub simulate_device_loss: bool,
 }
 
-/// Read-only facts for the diagnostics section and toast.
+/// Read-only facts for the diagnostics section.
 pub struct Diagnostics<'a> {
     pub scene: &'static SceneInfo,
     pub adapter: &'a wgpu::AdapterInfo,
@@ -33,7 +33,6 @@ pub struct Diagnostics<'a> {
     pub source_error: Option<&'a str>,
     pub spectrum: &'a SpectrumFrame,
     pub device_recoveries: u32,
-    pub toast: Option<(&'a str, f32)>,
 }
 
 const SOURCES: [SourceChoice; 7] = [
@@ -71,29 +70,6 @@ const AMBER: Color32 = Color32::from_rgb(255, 190, 80);
 const CYAN: Color32 = Color32::from_rgb(120, 220, 255);
 
 pub fn draw(ctx: &egui::Context, controls: &mut Controls, diag: &Diagnostics<'_>) {
-    // Sleek auto-hiding corner toast (visible even when the control panel is hidden).
-    if let Some((text, alpha)) = diag.toast {
-        let a = (alpha.clamp(0.0, 1.0) * 220.0) as u8;
-        let text_a = (alpha.clamp(0.0, 1.0) * 255.0) as u8;
-        egui::Area::new(egui::Id::new("toast"))
-            .anchor(Align2::LEFT_BOTTOM, egui::vec2(20.0, -20.0))
-            .interactable(false)
-            .show(ctx, |ui| {
-                Frame::new()
-                    .fill(Color32::from_rgba_unmultiplied(14, 16, 22, a))
-                    .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, a / 4)))
-                    .corner_radius(CornerRadius::same(8))
-                    .inner_margin(Margin::symmetric(14, 9))
-                    .show(ui, |ui| {
-                        ui.label(
-                            RichText::new(text)
-                                .size(14.0)
-                                .color(Color32::from_rgba_unmultiplied(240, 244, 255, text_a)),
-                        );
-                    });
-            });
-    }
-
     if !controls.show_panel {
         return;
     }
@@ -114,6 +90,7 @@ pub fn draw(ctx: &egui::Context, controls: &mut Controls, diag: &Diagnostics<'_>
             audio(ui, controls, diag);
             ui.separator();
 
+            let cam_count = GAIA_CAMERA_NAMES.len() as u8;
             ui.horizontal_wrapped(|ui| {
                 controls.toggle_pause |= ui.button("Pause (Space)").clicked();
                 controls.restart |= ui.button("Restart (R)").clicked();
@@ -121,11 +98,18 @@ pub fn draw(ctx: &egui::Context, controls: &mut Controls, diag: &Diagnostics<'_>
                 if ui.button("Hide (H)").clicked() {
                     controls.show_panel = false;
                 }
+                if ui.button("Prev Angle (V)").clicked() {
+                    controls.settings.gaia_camera =
+                        (controls.settings.gaia_camera + cam_count - 1) % cam_count;
+                }
+                if ui.button("Next Angle (C)").clicked() {
+                    controls.settings.gaia_camera = (controls.settings.gaia_camera + 1) % cam_count;
+                }
             });
             ui.add_space(4.0);
             ui.label(
                 RichText::new(
-                    "Keys: \u{2190}/\u{2192} scene \u{b7} \u{2191}/\u{2193} colour \u{b7} [/] gain \u{b7} 1-0 jump",
+                    "Keys: \u{2190}/\u{2192} scene \u{b7} \u{2191}/\u{2193} colour \u{b7} C/V angle \u{b7} [/] gain \u{b7} 1-0 jump",
                 )
                 .small()
                 .weak(),
@@ -189,6 +173,11 @@ fn scene_picker(ui: &mut egui::Ui, controls: &mut Controls, diag: &Diagnostics<'
                     ui.selectable_value(&mut controls.settings.gaia_camera, idx as u8, label);
                 }
             });
+        ui.horizontal(|ui| {
+            ui.label("Gaia detail:");
+            ui.radio_value(&mut controls.settings.gaia_high_res, true, "High-Res (4K)");
+            ui.radio_value(&mut controls.settings.gaia_high_res, false, "PS3 Classic");
+        });
     }
 }
 

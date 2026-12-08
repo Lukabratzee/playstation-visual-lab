@@ -238,6 +238,9 @@ impl Scene for GaiaScene {
         if settings.fidelity_mode == FidelityMode::Authentic {
             flags |= 2;
         }
+        if settings.gaia_high_res {
+            flags |= 4;
+        }
         // Bits 8..15 carry `gaia_camera` (`0` = Auto-cycle all 8 RPCS3 angles, `1..=8` = locked angle).
         flags |= u32::from(settings.gaia_camera) << 8;
 

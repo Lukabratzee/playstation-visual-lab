@@ -48,8 +48,10 @@ pub struct SceneSettings {
     pub hour_override: Option<f32>,
     /// When true, PSP scenes quantise resolution to 480x272 and 16-bit colour steps.
     pub retro_pixel_mode: bool,
-    /// Gaia camera preset: `0` = Auto-cycle all angles, `1..=6` = lock to specific camera angle.
+    /// Gaia camera preset: `0` = Auto-cycle all angles, `1..=8` = lock to specific camera angle.
     pub gaia_camera: u8,
+    /// Gaia detail profile: `true` = High-Res 4K + cellular micro-detail, `false` = softer PS3 RSX classic look.
+    pub gaia_high_res: bool,
 }
 
 impl Default for SceneSettings {
@@ -65,6 +67,7 @@ impl Default for SceneSettings {
             hour_override: None,
             retro_pixel_mode: false,
             gaia_camera: 0,
+            gaia_high_res: true,
         }
     }
 }

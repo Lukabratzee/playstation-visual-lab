@@ -80,6 +80,9 @@ pub fn load() -> SavedConfig {
                     cfg.settings.gaia_camera = val.min(8);
                 }
             }
+            "gaia_high_res" => {
+                cfg.settings.gaia_high_res = v != "false";
+            }
             _ => {}
         }
     }
@@ -96,7 +99,7 @@ pub fn save(scene: SceneId, settings: &SceneSettings) {
         FidelityMode::Enhanced => "enhanced",
     };
     let body = format!(
-        "scene={}\ntheme={:?}\nmode={}\nsensitivity={:.3}\nreactivity={:.3}\nintensity={:.3}\nretro_pixel_mode={}\ngaia_camera={}\n",
+        "scene={}\ntheme={:?}\nmode={}\nsensitivity={:.3}\nreactivity={:.3}\nintensity={:.3}\nretro_pixel_mode={}\ngaia_camera={}\ngaia_high_res={}\n",
         scene.info().id,
         settings.theme,
         mode,
@@ -105,6 +108,7 @@ pub fn save(scene: SceneId, settings: &SceneSettings) {
         settings.intensity,
         settings.retro_pixel_mode,
         settings.gaia_camera,
+        settings.gaia_high_res,
     );
     let _ = std::fs::write(&path, body);
 }

@@ -44,12 +44,38 @@ fn intersect_sphere(ro: vec3<f32>, rd: vec3<f32>, radius: f32) -> vec2<f32> {
     return vec2<f32>(-b - s, -b + s);
 }
 
-fn sample_cloud_density(n: vec3<f32>, cloud_lon: f32) -> f32 {
+fn sample_day_rgb(uv: vec2<f32>, high_res: bool) -> vec3<f32> {
+    if (high_res) {
+        return textureSampleLevel(t_day, s_earth, uv, 0.0).rgb;
+    }
+    // PS3 Classic mode: 4-tap console-era soft bilinear filter (~1024x512 RSX texture footprint).
+    let o = vec2<f32>(0.00065, 0.0011);
+    return 0.25 * (
+        textureSampleLevel(t_day, s_earth, fract(uv + vec2<f32>(-o.x, 0.0)), 0.0).rgb +
+        textureSampleLevel(t_day, s_earth, fract(uv + vec2<f32>( o.x, 0.0)), 0.0).rgb +
+        textureSampleLevel(t_day, s_earth, clamp(uv + vec2<f32>(0.0, -o.y), vec2<f32>(0.001), vec2<f32>(0.999)), 0.0).rgb +
+        textureSampleLevel(t_day, s_earth, clamp(uv + vec2<f32>(0.0,  o.y), vec2<f32>(0.001), vec2<f32>(0.999)), 0.0).rgb
+    );
+}
+
+fn sample_cloud_density(n: vec3<f32>, cloud_lon: f32, high_res: bool) -> f32 {
     let uv = sphere_uv(n, cloud_lon);
+    if (!high_res) {
+        let o = vec2<f32>(0.0007, 0.0012);
+        let soft_c = 0.5 * (
+            textureSampleLevel(t_masks, s_earth, fract(uv + vec2<f32>(-o.x, 0.0)), 0.0).r +
+            textureSampleLevel(t_masks, s_earth, fract(uv + vec2<f32>( o.x, 0.0)), 0.0).r
+        );
+        return clamp(pow(soft_c, 0.94), 0.0, 1.0);
+    }
+    // High-Res 4K mode: full 4096x2048 8K-sourced MODIS cloud map + crisp 2-octave cellular cloud streets!
     let raw_c = textureSampleLevel(t_masks, s_earth, uv, 0.0).r;
     let lat_scale = max(sqrt(max(1.0 - n.y * n.y, 0.04)), 0.2);
-    let fine = fbm(vec2<f32>(uv.x * 520.0 * lat_scale, uv.y * 260.0));
-    return clamp(pow(raw_c, 0.92) * (0.86 + 0.28 * fine), 0.0, 1.0);
+    let p_cell = vec2<f32>(uv.x * 580.0 * lat_scale, uv.y * 290.0);
+    let f1 = fbm(p_cell);
+    let f2 = noise2(p_cell * 3.1 + vec2<f32>(f1 * 1.9, -f1 * 1.5));
+    let micro = 0.80 + 0.30 * f1 + 0.16 * f2;
+    return clamp(pow(raw_c, 0.90) * micro, 0.0, 1.0);
 }
 
 fn aces_raw(x: vec3<f32>) -> vec3<f32> {
@@ -231,29 +257,39 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         let ndv = max(dot(n_world, view_dir), 0.0);
         let ndl = dot(n_world, sun_dir);
 
+        let high_res = (u.flags & 4u) != 0u;
         let n_geo = rot_x(n_world, tilt);
         let uv_surf = sphere_uv(n_geo, surf_lon);
-        let day_tex = textureSampleLevel(t_day, s_earth, uv_surf, 0.0).rgb;
+        let day_tex = sample_day_rgb(uv_surf, high_res);
         let masks = textureSampleLevel(t_masks, s_earth, uv_surf, 0.0).rgb;
         let water_mask = smoothstep(0.18, 0.65, masks.g);
         let city_mask = masks.b;
 
+        let sun_geo = rot_x(sun_dir, tilt);
+        // High-Res 4K mode adds crisp directional mountain/coastline relief across continents!
+        var topo_bump = 1.0;
+        if (high_res && water_mask < 0.5) {
+            let uv_sun = sphere_uv(normalize(n_geo + sun_geo * 0.0012), surf_lon);
+            let l0 = dot(day_tex, vec3<f32>(0.333));
+            let l1 = dot(textureSampleLevel(t_day, s_earth, uv_sun, 0.0).rgb, vec3<f32>(0.333));
+            topo_bump = clamp(1.0 + (l0 - l1) * 1.85, 0.72, 1.32);
+        }
+
         let luma_day = dot(day_tex, vec3<f32>(0.299, 0.587, 0.114));
-        let land_col = mix(vec3<f32>(luma_day), day_tex, 0.50) * vec3<f32>(0.72, 0.64, 0.60) * 0.68;
+        let land_col = mix(vec3<f32>(luma_day), day_tex, 0.54) * vec3<f32>(0.74, 0.66, 0.62) * 0.70 * topo_bump;
         let ocean_col = mix(vec3<f32>(0.004, 0.020, 0.052), vec3<f32>(0.016, 0.082, 0.155), clamp(day_tex.b * 1.5, 0.0, 1.0));
         let albedo = mix(land_col, ocean_col, water_mask);
 
-        let sun_geo = rot_x(sun_dir, tilt);
         let shadow_n = normalize(n_geo + sun_geo * 0.009);
-        let cloud_shadow = sample_cloud_density(shadow_n, cloud_lon);
+        let cloud_shadow = sample_cloud_density(shadow_n, cloud_lon, high_res);
         let shadow_factor = 1.0 - cloud_shadow * 0.80;
 
         let cloud_hit = intersect_sphere(ro, rd, 1.004);
         let n_cloud_w = normalize(ro + rd * max(cloud_hit.x, hit.x));
         let n_cloud_geo = rot_x(n_cloud_w, tilt);
-        let clouds = sample_cloud_density(n_cloud_geo, cloud_lon);
-        let cloud_sun_ahead = sample_cloud_density(normalize(n_cloud_geo + sun_geo * 0.003), cloud_lon);
-        let cloud_relief = clamp(1.0 - max(cloud_sun_ahead - clouds, 0.0) * 1.4, 0.48, 1.16);
+        let clouds = sample_cloud_density(n_cloud_geo, cloud_lon, high_res);
+        let cloud_sun_ahead = sample_cloud_density(normalize(n_cloud_geo + sun_geo * 0.0025), cloud_lon, high_res);
+        let cloud_relief = clamp(1.0 - max(cloud_sun_ahead - clouds, 0.0) * 1.55, 0.45, 1.18);
 
         let day_lit = smoothstep(-0.08, 0.48, ndl);
         let twilight = exp(-pow((ndl - 0.03) * 4.4, 2.0));

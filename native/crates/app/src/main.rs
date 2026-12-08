@@ -31,7 +31,6 @@ use crate::ui::{Controls, Diagnostics};
 
 const DEFAULT_SAMPLE_RATE: u32 = 48_000;
 const MAX_SURFACE_FAILURES: u32 = 120;
-const TOAST_DURATION: Duration = Duration::from_millis(2600);
 const CURSOR_HIDE_DELAY: Duration = Duration::from_secs(2);
 
 struct EguiLayer {
@@ -65,11 +64,6 @@ struct Stats {
     frame_ms: f64,
 }
 
-struct Toast {
-    message: String,
-    shown_at: Instant,
-}
-
 struct State {
     // Field order is drop order: GPU-backed objects go before the window.
     // All 10 scenes are pre-compiled & cached so Left/Right scene switches take 0.00 ms (zero hitch).
@@ -85,7 +79,6 @@ struct State {
     active_source: SourceChoice,
     source_error: Option<String>,
     controls: Controls,
-    toast: Option<Toast>,
     last_pointer_move: Instant,
     cursor_hidden: bool,
     last_frame: Instant,
@@ -158,16 +151,6 @@ impl State {
         let sample_rate = source.as_ref().map_or(DEFAULT_SAMPLE_RATE, |s| s.sample_rate());
         let now = Instant::now();
 
-        let initial_toast = Toast {
-            message: format!(
-                "{} \u{b7} {} \u{b7} {}",
-                scene_id.info().system,
-                scene_id.info().title,
-                settings.theme.label()
-            ),
-            shown_at: now,
-        };
-
         Ok(Self {
             scenes,
             egui,
@@ -189,7 +172,6 @@ impl State {
                 toggle_fullscreen: false,
                 simulate_device_loss: false,
             },
-            toast: Some(initial_toast),
             last_pointer_move: now,
             cursor_hidden: false,
             last_frame: now,
@@ -208,10 +190,6 @@ impl State {
         })
     }
 
-    fn show_toast(&mut self, message: impl Into<String>) {
-        self.toast = Some(Toast { message: message.into(), shown_at: Instant::now() });
-    }
-
     fn on_key(&mut self, key: &Key) {
         match key {
             Key::Named(NamedKey::ArrowRight) => {
@@ -222,11 +200,9 @@ impl State {
             }
             Key::Named(NamedKey::ArrowUp) => {
                 self.controls.settings.theme = self.controls.settings.theme.next();
-                self.show_toast(format!("Theme: {}", self.controls.settings.theme.label()));
             }
             Key::Named(NamedKey::ArrowDown) => {
                 self.controls.settings.theme = self.controls.settings.theme.prev();
-                self.show_toast(format!("Theme: {}", self.controls.settings.theme.label()));
             }
             Key::Named(NamedKey::Space) => self.controls.toggle_pause = true,
             Key::Named(NamedKey::Escape) => {
@@ -246,12 +222,10 @@ impl State {
                     "[" => {
                         self.controls.settings.sensitivity =
                             (self.controls.settings.sensitivity - 0.15).clamp(0.2, 3.0);
-                        self.show_toast(format!("Audio gain: {:.0}%", self.controls.settings.sensitivity * 100.0));
                     }
                     "]" => {
                         self.controls.settings.sensitivity =
                             (self.controls.settings.sensitivity + 0.15).clamp(0.2, 3.0);
-                        self.show_toast(format!("Audio gain: {:.0}%", self.controls.settings.sensitivity * 100.0));
                     }
                     _ if s.eq_ignore_ascii_case("f") => self.controls.toggle_fullscreen = true,
                     _ if s.eq_ignore_ascii_case("r") => self.controls.restart = true,
@@ -261,27 +235,17 @@ impl State {
                             FidelityMode::Authentic => FidelityMode::Enhanced,
                             FidelityMode::Enhanced => FidelityMode::Authentic,
                         };
-                        self.show_toast(format!("Mode: {:?}", self.controls.settings.fidelity_mode));
                     }
                     _ if s.eq_ignore_ascii_case("p") => {
                         self.controls.settings.retro_pixel_mode = !self.controls.settings.retro_pixel_mode;
-                        self.show_toast(if self.controls.settings.retro_pixel_mode {
-                            "PSP Retro 480x272 / 16-bit: ON"
-                        } else {
-                            "PSP Retro 480x272 / 16-bit: OFF"
-                        });
                     }
                     _ if s.eq_ignore_ascii_case("c") => {
                         let count = GAIA_CAMERA_NAMES.len() as u8;
                         self.controls.settings.gaia_camera = (self.controls.settings.gaia_camera + 1) % count;
-                        let name = GAIA_CAMERA_NAMES[self.controls.settings.gaia_camera as usize];
-                        self.show_toast(format!("Gaia Camera: {name}"));
                     }
                     _ if s.eq_ignore_ascii_case("v") => {
                         let count = GAIA_CAMERA_NAMES.len() as u8;
                         self.controls.settings.gaia_camera = (self.controls.settings.gaia_camera + count - 1) % count;
-                        let name = GAIA_CAMERA_NAMES[self.controls.settings.gaia_camera as usize];
-                        self.show_toast(format!("Gaia Camera: {name}"));
                     }
                     _ => {}
                 }
@@ -296,14 +260,6 @@ impl State {
             if matches!(self.clock.mode(), psvl_core::ClockMode::RealTime) {
                 self.clock = AnimationClock::real_time(fresh_time_seed());
             }
-            let info = self.scene_id.info();
-            self.show_toast(format!(
-                "{} \u{b7} {} ({}/{})",
-                info.system,
-                info.title,
-                self.scene_id.index() + 1,
-                SceneId::ALL.len()
-            ));
         }
 
         if self.controls.source != self.active_source {
@@ -317,7 +273,6 @@ impl State {
 
         if std::mem::take(&mut self.controls.toggle_pause) {
             self.clock.set_paused(!self.clock.is_paused());
-            self.show_toast(if self.clock.is_paused() { "Paused" } else { "Resumed" });
         }
         if std::mem::take(&mut self.controls.restart) {
             if matches!(self.clock.mode(), psvl_core::ClockMode::RealTime) {
@@ -327,7 +282,6 @@ impl State {
             }
             self.scenes[self.scene_id.index()].reset();
             self.analyzer.reset();
-            self.show_toast("Restarted");
         }
         if std::mem::take(&mut self.controls.toggle_fullscreen) {
             let entering = self.window.fullscreen().is_none();
@@ -420,15 +374,6 @@ impl State {
         };
 
         let source_name = self.source.as_ref().map_or("none", |s| s.name());
-        let toast = self.toast.as_ref().and_then(|t| {
-            let elapsed = t.shown_at.elapsed();
-            if elapsed >= TOAST_DURATION {
-                None
-            } else {
-                let remaining = (TOAST_DURATION - elapsed).as_secs_f32();
-                Some((t.message.as_str(), (remaining / 0.5).min(1.0)))
-            }
-        });
         let raw_input = self.egui.state.take_egui_input(&self.window);
         let diag = Diagnostics {
             scene: self.scene_id.info(),
@@ -443,7 +388,6 @@ impl State {
             source_error: self.source_error.as_deref(),
             spectrum: &spectrum,
             device_recoveries: self.device_recoveries,
-            toast,
         };
         let ctx = self.egui.ctx.clone();
         let egui::FullOutput { platform_output, textures_delta, shapes, pixels_per_point, .. } =

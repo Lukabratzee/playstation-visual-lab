@@ -1,6 +1,7 @@
 //! PlayStation Visual Lab - native host: winit + wgpu + egui standalone visualiser.
 //!
 //! Runs natively on macOS (Metal) and Windows (Vulkan / DX12).
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
 mod audio_live;
 mod cli;
@@ -216,9 +217,14 @@ impl State {
             }
             Key::Named(NamedKey::ArrowUp) => {
                 self.controls.settings.theme = self.controls.settings.theme.next();
+                self.controls.settings.hue_radians = 0.0;
             }
             Key::Named(NamedKey::ArrowDown) => {
                 self.controls.settings.theme = self.controls.settings.theme.prev();
+                self.controls.settings.hue_radians = 0.0;
+            }
+            Key::Named(NamedKey::Backspace) => {
+                self.controls.settings.reset_visual_defaults();
             }
             Key::Named(NamedKey::Space) => self.controls.toggle_pause = true,
             Key::Named(NamedKey::Escape) => {
@@ -631,6 +637,18 @@ impl ApplicationHandler for App {
 }
 
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    {
+        unsafe extern "system" {
+            fn AttachConsole(dw_process_id: u32) -> i32;
+        }
+        // Attach to parent PowerShell/cmd when run from a terminal (`ATTACH_PARENT_PROCESS`),
+        // while opening zero black console window when double-clicked in Windows Explorer.
+        unsafe {
+            let _ = AttachConsole(u32::MAX);
+        }
+    }
+
     let cli = match cli::parse(std::env::args().skip(1)) {
         Ok(Some(cli)) => cli,
         Ok(None) => {

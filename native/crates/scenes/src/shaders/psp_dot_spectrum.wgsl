@@ -34,13 +34,17 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         let dot_core = smoothstep(0.24, 0.08, d);
         let dot_halo = exp(-d * d * 14.0);
 
+        let themed = has_custom_theme();
         // Unlit dim background grid dot (visible in PPSSPP silence captures!).
-        col += vec3<f32>(0.02, 0.10, 0.14) * (dot_core * 0.55 + dot_halo * 0.15);
+        let dim_col = select(vec3<f32>(0.02, 0.10, 0.14), u.palette_bot.rgb * 0.22, themed);
+        col += dim_col * (dot_core * 0.55 + dot_halo * 0.15);
 
         if (row_f <= lit_rows) {
-            // Cyan body, transitioning to bright warm amber/orange on upper rows (rows >= 8).
+            // Cyan body -> amber peak in Original mode; chosen Theme Colour body -> bright accent peak when themed.
             let peak_t = smoothstep(6.0, 10.5, row_f);
-            let led_col = mix(vec3<f32>(0.15, 0.88, 1.0), vec3<f32>(1.0, 0.55, 0.08), peak_t);
+            let orig_led = mix(vec3<f32>(0.15, 0.88, 1.0), vec3<f32>(1.0, 0.55, 0.08), peak_t);
+            let theme_led = mix(u.palette_top.rgb * 1.25, u.palette_acc.rgb * 1.15 + vec3<f32>(0.15), peak_t);
+            let led_col = select(orig_led, theme_led, themed);
             let bright = (0.75 + 0.55 * u.intensity);
             col += led_col * (dot_core * 1.15 + dot_halo * 0.48) * bright;
             // White-hot center specular on lit dots.

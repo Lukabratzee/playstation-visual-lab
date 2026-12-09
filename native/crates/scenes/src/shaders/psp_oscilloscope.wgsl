@@ -27,7 +27,9 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         let halo = exp(-d * 48.0) * 0.22;
 
         let weight = select(0.45, 1.0, i == 0);
-        let strand_col = mix(vec3<f32>(0.85, 0.58, 0.22), vec3<f32>(1.0, 0.88, 0.58), weight);
+        let orig_strand = mix(vec3<f32>(0.85, 0.58, 0.22), vec3<f32>(1.0, 0.88, 0.58), weight);
+        let theme_strand = mix(u.palette_top.rgb * 1.20, u.palette_acc.rgb * 1.15 + vec3<f32>(0.18), weight);
+        let strand_col = select(orig_strand, theme_strand, has_custom_theme());
         col += strand_col * (crisp * 0.95 + halo) * weight;
     }
 

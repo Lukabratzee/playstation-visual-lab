@@ -440,6 +440,11 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
 
     col *= (0.62 + u.intensity * 0.62) * shot_fade;
     col = aces_tonemap(col);
+    if (has_custom_theme()) {
+        let luma = dot(col, vec3<f32>(0.299, 0.587, 0.114));
+        let tinted = mix(u.palette_bot.rgb * luma * 1.4, u.palette_acc.rgb * (0.35 + luma * 0.95), clamp(luma, 0.0, 1.0));
+        col = mix(col, tinted, 0.48);
+    }
     col = hue_shift(col, u.hue);
     return vec4<f32>(col, 1.0);
 }

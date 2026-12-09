@@ -7,8 +7,13 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let uv = psp_uv(raw_uv);
     let react = max(0.50, u.reactivity);
 
-    // Clean neutral light-grey canvas as observed in PPSSPP Mode 5.
-    var col = vec3<f32>(0.78, 0.78, 0.79);
+    let themed = has_custom_theme();
+    // Clean neutral light-grey canvas in Original mode; softly tinted canvas when a fixed Theme Colour is chosen.
+    var col = select(
+        vec3<f32>(0.78, 0.78, 0.79),
+        mix(vec3<f32>(0.80, 0.80, 0.82), u.palette_top.rgb * 0.45 + vec3<f32>(0.55), 0.36),
+        themed,
+    );
 
     let cols = 28.0;
     let rows = 15.0;
@@ -31,11 +36,18 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
 
         // Always draw the solid center baseline row, plus active bars above/below.
         if (dist_from_center <= span) {
-            let shade = mix(vec3<f32>(0.45, 0.37, 0.25), vec3<f32>(0.58, 0.49, 0.36), f32(dist_from_center) / 6.0);
-            col = shade;
+            let grad_t = f32(dist_from_center) / 6.0;
+            let orig_shade = mix(vec3<f32>(0.45, 0.37, 0.25), vec3<f32>(0.58, 0.49, 0.36), grad_t);
+            // Boost chroma and deepen luminance so themed bars pop vividly against the light-grey canvas!
+            let base_t = clamp(u.palette_top.rgb * 0.78, vec3<f32>(0.05), vec3<f32>(0.88));
+            let luma_t = dot(base_t, vec3<f32>(0.299, 0.587, 0.114));
+            let vivid = clamp(mix(vec3<f32>(luma_t), base_t, 1.65), vec3<f32>(0.04), vec3<f32>(0.92));
+            let theme_shade = mix(vivid * 0.72, vivid * 1.04, grad_t);
+            col = select(orig_shade, theme_shade, themed);
         } else if (dist_from_center <= span + 2 && lvl > 0.08) {
             // Subtle light-grey ghost trail blocks above/below peaks.
-            col = vec3<f32>(0.68, 0.68, 0.69);
+            let theme_ghost = mix(vec3<f32>(0.68, 0.68, 0.70), u.palette_top.rgb * 0.75 + vec3<f32>(0.25), 0.35);
+            col = select(vec3<f32>(0.68, 0.68, 0.69), theme_ghost, themed);
         }
     }
 

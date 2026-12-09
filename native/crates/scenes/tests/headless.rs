@@ -54,6 +54,12 @@ fn clock_at(frame: u32, seed: u64) -> AnimationClock {
     clock
 }
 
+fn test_settings() -> SceneSettings {
+    // Pin month & noon hour so frame-comparison tests stay 100% deterministic even when the
+    // host wall clock crosses a minute boundary during PS3 Original sunset/sunrise fades.
+    SceneSettings { month_override: Some(6), hour_override: Some(12.0), ..SceneSettings::default() }
+}
+
 fn spectrum(bass: f32, mid: f32, high: f32) -> SpectrumFrame {
     SpectrumFrame { bass, mid, high, rms: 0.3, silent: false, ..SpectrumFrame::default() }
 }
@@ -161,7 +167,7 @@ fn renders_an_opaque_lit_image_with_structure() {
     if gpu().is_none() {
         return;
     }
-    let pixels = render("xmb_t1s", &clock_at(60, 1), &SpectrumFrame::default(), &SceneSettings::default());
+    let pixels = render("xmb_t1s", &clock_at(60, 1), &SpectrumFrame::default(), &test_settings());
     assert_eq!(pixels.len(), (W * H * 4) as usize);
     assert!(pixels.chunks_exact(4).all(|p| p[3] == 255), "output must be fully opaque");
     let lumas: Vec<f32> = pixels.chunks_exact(4).map(luma).collect();
@@ -176,7 +182,7 @@ fn same_inputs_give_byte_identical_frames() {
     if gpu().is_none() {
         return;
     }
-    let (clock, audio, settings) = (clock_at(90, 7), spectrum(0.5, 0.2, 0.1), SceneSettings::default());
+    let (clock, audio, settings) = (clock_at(90, 7), spectrum(0.5, 0.2, 0.1), test_settings());
     assert_eq!(render("repeat_a", &clock, &audio, &settings), render("repeat_b", &clock, &audio, &settings));
 }
 
@@ -185,7 +191,7 @@ fn animation_time_moves_the_picture() {
     if gpu().is_none() {
         return;
     }
-    let settings = SceneSettings::default();
+    let settings = test_settings();
     let a = render("xmb_t0s", &clock_at(0, 1), &SpectrumFrame::default(), &settings);
     let b = render("xmb_t5s", &clock_at(300, 1), &SpectrumFrame::default(), &settings);
     let changed = differing_pixels(&a, &b);
@@ -197,7 +203,7 @@ fn seed_selects_the_sparkle_pattern() {
     if gpu().is_none() {
         return;
     }
-    let (audio, settings) = (SpectrumFrame::default(), SceneSettings::default());
+    let (audio, settings) = (SpectrumFrame::default(), test_settings());
     let one = render("seed1", &clock_at(120, 1), &audio, &settings);
     let one_again = render("seed1_again", &clock_at(120, 1), &audio, &settings);
     let two = render("seed2", &clock_at(120, 2), &audio, &settings);
@@ -213,8 +219,7 @@ fn authentic_mode_ignores_audio_and_enhanced_mode_reacts() {
     let clock = clock_at(100, 3);
     let (quiet, loud) = (SpectrumFrame::default(), spectrum(1.0, 0.8, 0.6));
 
-    let authentic =
-        SceneSettings { fidelity_mode: FidelityMode::Authentic, reactivity: 1.0, ..SceneSettings::default() };
+    let authentic = SceneSettings { fidelity_mode: FidelityMode::Authentic, reactivity: 1.0, ..test_settings() };
     assert_eq!(
         differing_pixels(
             &render("auth_quiet", &clock, &quiet, &authentic),
@@ -224,7 +229,7 @@ fn authentic_mode_ignores_audio_and_enhanced_mode_reacts() {
         "Authentic mode: audio must not change the picture"
     );
 
-    let enhanced = SceneSettings { fidelity_mode: FidelityMode::Enhanced, reactivity: 1.0, ..SceneSettings::default() };
+    let enhanced = SceneSettings { fidelity_mode: FidelityMode::Enhanced, reactivity: 1.0, ..test_settings() };
     let changed = differing_pixels(
         &render("enh_quiet", &clock, &quiet, &enhanced),
         &render("enh_loud", &clock, &loud, &enhanced),
@@ -238,7 +243,7 @@ fn intensity_and_hue_reach_the_shader() {
         return;
     }
     let (clock, audio) = (clock_at(30, 1), SpectrumFrame::default());
-    let base = SceneSettings::default();
+    let base = test_settings();
     let reference = render("settings_base", &clock, &audio, &base);
     let dim = render("settings_dim", &clock, &audio, &SceneSettings { intensity: 0.1, ..base });
     let shifted = render("settings_hue", &clock, &audio, &SceneSettings { hue_radians: 2.0, ..base });

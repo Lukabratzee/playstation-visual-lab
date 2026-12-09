@@ -109,6 +109,10 @@ fn hue_shift(col: vec3<f32>, angle: f32) -> vec3<f32> {
     return col * cos(angle) + cross(k, col) * sin(angle) + k * dot(k, col) * (1.0 - cos(angle));
 }
 
+fn has_custom_theme() -> bool {
+    return (u.flags & 8u) != 0u;
+}
+
 fn psp_uv(raw_uv: vec2<f32>) -> vec2<f32> {
     if ((u.flags & 1u) != 0u) {
         let grid = vec2<f32>(480.0, 272.0);

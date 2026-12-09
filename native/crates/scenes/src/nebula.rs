@@ -150,6 +150,9 @@ impl Scene for NebulaScene {
         if settings.fidelity_mode == FidelityMode::Authentic {
             flags |= 2;
         }
+        if settings.theme != psvl_core::ThemeColor::Original {
+            flags |= 8;
+        }
 
         let uniforms = SceneUniforms {
             resolution: [inputs.viewport[0].max(1) as f32, inputs.viewport[1].max(1) as f32],

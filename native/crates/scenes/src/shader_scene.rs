@@ -8,7 +8,7 @@ use std::mem::size_of;
 use std::num::NonZeroU64;
 
 use bytemuck::{Pod, Zeroable};
-use psvl_core::FidelityMode;
+use psvl_core::{FidelityMode, ThemeColor};
 
 use crate::{FrameInputs, Scene};
 
@@ -161,6 +161,9 @@ impl Scene for ShaderScene {
         }
         if settings.fidelity_mode == FidelityMode::Authentic {
             flags |= 2;
+        }
+        if settings.theme != ThemeColor::Original {
+            flags |= 8;
         }
 
         let uniforms = SceneUniforms {

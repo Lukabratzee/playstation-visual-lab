@@ -136,6 +136,16 @@ impl Default for SceneSettings {
 }
 
 impl SceneSettings {
+    /// Reset all visual & colour tweaks (theme, hue shift, gain, reactivity, intensity, retro mode,
+    /// time-of-day overrides, and Gaia camera/style) back to out-of-the-box defaults while keeping
+    /// the user's preferred Now Playing overlay mode intact.
+    pub fn reset_visual_defaults(&mut self) {
+        let overlay_style = self.overlay_style;
+        let overlay_only_when_playing = self.overlay_only_when_playing;
+        *self =
+            Self { fidelity_mode: FidelityMode::Enhanced, overlay_style, overlay_only_when_playing, ..Self::default() };
+    }
+
     /// The reactivity a scene should actually apply. This is where the
     /// Authentic/Enhanced rule lives, so no scene can forget it: in
     /// `Authentic` mode audio never changes the picture.

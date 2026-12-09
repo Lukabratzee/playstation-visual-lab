@@ -73,9 +73,11 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let high = u.audio.z * react;
     let energy = clamp(bass * 0.45 + mid * 0.50 + high * 0.35, 0.0, 1.0);
 
-    // Exact PSP Mode 7 warm rosy-tan / terracotta parchment gradient (`psp_mode7_avi_sheet.png`).
-    let top_col = vec3<f32>(0.775, 0.625, 0.558);
-    let bot_col = vec3<f32>(0.672, 0.486, 0.354);
+    // Exact PSP Mode 7 warm rosy-tan / terracotta parchment gradient (`psp_mode7_avi_sheet.png`) in Original mode;
+    // tinted parchment paper when a fixed Theme Colour is chosen.
+    let themed = has_custom_theme();
+    let top_col = select(vec3<f32>(0.775, 0.625, 0.558), mix(vec3<f32>(0.78), u.palette_top.rgb, 0.52), themed);
+    let bot_col = select(vec3<f32>(0.672, 0.486, 0.354), mix(vec3<f32>(0.64), u.palette_bot.rgb, 0.58), themed);
     var col = mix(bot_col, top_col, smoothstep(0.0, 1.0, uv.y));
 
     // Fine handmade paper / linen grain.
@@ -101,7 +103,8 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         ink = max(ink, pen_flourish(p, anchors[k] + drift, t, fk * 2.35, clamp(breath, 0.25, 1.25)));
     }
 
-    col = mix(col, vec3<f32>(0.42, 0.26, 0.15), ink * 0.55);
+    let ink_col = select(vec3<f32>(0.42, 0.26, 0.15), u.palette_bot.rgb * 0.42, themed);
+    col = mix(col, ink_col, ink * 0.55);
 
     col *= 0.74 + u.intensity * 0.36;
     col = hue_shift(col, u.hue);

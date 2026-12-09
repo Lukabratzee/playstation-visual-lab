@@ -27,7 +27,9 @@ fn fs_bg(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let bass = u.audio.x * react;
 
     let diag = clamp(uv.x * 0.45 + uv.y * 0.65, 0.0, 1.0);
-    var col = mix(vec3<f32>(0.035, 0.125, 0.075), vec3<f32>(0.115, 0.365, 0.265), smoothstep(0.0, 1.0, diag));
+    let orig_bg = mix(vec3<f32>(0.035, 0.125, 0.075), vec3<f32>(0.115, 0.365, 0.265), smoothstep(0.0, 1.0, diag));
+    let theme_bg = mix(u.palette_bot.rgb * 0.32, u.palette_top.rgb * 0.72, smoothstep(0.0, 1.0, diag));
+    var col = select(orig_bg, theme_bg, has_custom_theme());
 
     let emit_xy = emitter_offset(t);
     let d_emit = length(p - emit_xy);
@@ -102,7 +104,8 @@ fn vs_sprite(
     let ndc = vec2<f32>(world_pt.x * 2.0 / aspect, world_pt.y * 2.0);
 
     let fade = sin(age * 3.14159265) * smoothstep(1.0, 0.10, age * 0.85);
-    var tint = mix(vec3<f32>(1.0, 0.98, 0.76), vec3<f32>(0.56, 0.88, 0.62), smoothstep(0.05, 0.72, age));
+    let tail_col = select(vec3<f32>(0.56, 0.88, 0.62), u.palette_acc.rgb * 1.15, has_custom_theme());
+    var tint = mix(vec3<f32>(1.0, 0.98, 0.76), tail_col, smoothstep(0.05, 0.72, age));
     let core_boost = smoothstep(0.22, 0.0, age) * 0.45;
     tint = (tint * 0.20 + vec3<f32>(1.0, 0.99, 0.82) * core_boost * 0.18) * fade * (0.80 + u.intensity * 0.55);
     tint = hue_shift(tint, u.hue);

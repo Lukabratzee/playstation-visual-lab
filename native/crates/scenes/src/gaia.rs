@@ -241,6 +241,9 @@ impl Scene for GaiaScene {
         if settings.gaia_high_res {
             flags |= 4;
         }
+        if settings.theme != psvl_core::ThemeColor::Original {
+            flags |= 8;
+        }
         // Bits 8..15 carry `gaia_camera` (`0` = Auto-cycle all 8 RPCS3 angles, `1..=8` = locked angle).
         flags |= u32::from(settings.gaia_camera) << 8;
 

@@ -80,7 +80,7 @@ pub fn draw(ctx: &egui::Context, controls: &mut Controls, diag: &Diagnostics<'_>
     egui::SidePanel::left("controls").resizable(false).exact_width(330.0).frame(frame).show(ctx, |ui| {
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.heading("PlayStation Visual Lab");
-            ui.label(RichText::new("v1 Visualiser \u{b7} Rust + wgpu").weak());
+            ui.label(RichText::new("v1.0 \u{b7} PS3 & PSP Audio Visualiser").weak());
             ui.separator();
 
             scene_picker(ui, controls, diag);
@@ -111,6 +111,13 @@ pub fn draw(ctx: &egui::Context, controls: &mut Controls, diag: &Diagnostics<'_>
                 }
                 if ui.button("Overlay (O)").clicked() {
                     controls.settings.overlay_style = controls.settings.overlay_style.next();
+                }
+                if ui
+                    .button("Reset Defaults")
+                    .on_hover_text("Reset theme, hue shift, gain, intensity & visualiser settings (Backspace)")
+                    .clicked()
+                {
+                    controls.settings.reset_visual_defaults();
                 }
             });
             ui.add_space(4.0);
@@ -189,6 +196,7 @@ fn scene_picker(ui: &mut egui::Ui, controls: &mut Controls, diag: &Diagnostics<'
 }
 
 fn theme_picker(ui: &mut egui::Ui, settings: &mut SceneSettings) {
+    let prev_theme = settings.theme;
     ui.horizontal(|ui| {
         ui.label(RichText::new("Theme Colour").strong());
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -206,6 +214,11 @@ fn theme_picker(ui: &mut egui::Ui, settings: &mut SceneSettings) {
             ui.selectable_value(&mut settings.theme, t, t.label());
         }
     });
+
+    if settings.theme != prev_theme {
+        // Switching to a new Theme Colour immediately overrides any ad-hoc Hue Shift tweak.
+        settings.hue_radians = 0.0;
+    }
 
     if settings.theme == ThemeColor::Original {
         let mut custom_time = settings.month_override.is_some() || settings.hour_override.is_some();
@@ -233,7 +246,18 @@ fn theme_picker(ui: &mut egui::Ui, settings: &mut SceneSettings) {
 }
 
 fn fidelity(ui: &mut egui::Ui, settings: &mut SceneSettings) {
-    ui.label(RichText::new("Visual Settings").strong());
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Visual Settings").strong());
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui
+                .small_button("Reset to Defaults")
+                .on_hover_text("Restore default theme, hue shift (0°), gain, reactivity & intensity")
+                .clicked()
+            {
+                settings.reset_visual_defaults();
+            }
+        });
+    });
     ui.horizontal(|ui| {
         ui.radio_value(&mut settings.fidelity_mode, FidelityMode::Authentic, "Authentic");
         ui.radio_value(&mut settings.fidelity_mode, FidelityMode::Enhanced, "Enhanced");
@@ -244,9 +268,15 @@ fn fidelity(ui: &mut egui::Ui, settings: &mut SceneSettings) {
         egui::Slider::new(&mut settings.reactivity, 0.0..=1.0).text("Reactivity"),
     );
     ui.add(egui::Slider::new(&mut settings.intensity, 0.1..=1.0).text("Intensity"));
-    let mut degrees = settings.hue_radians.to_degrees();
-    ui.add(egui::Slider::new(&mut degrees, -180.0..=180.0).text("Hue shift").suffix("\u{b0}"));
-    settings.hue_radians = degrees.to_radians();
+    ui.horizontal(|ui| {
+        let mut degrees = settings.hue_radians.to_degrees();
+        if ui.add(egui::Slider::new(&mut degrees, -180.0..=180.0).text("Hue shift").suffix("\u{b0}")).changed() {
+            settings.hue_radians = degrees.to_radians();
+        }
+        if settings.hue_radians.abs() > 1e-3 && ui.small_button("0\u{b0}").on_hover_text("Reset hue shift").clicked() {
+            settings.hue_radians = 0.0;
+        }
+    });
     ui.checkbox(&mut settings.retro_pixel_mode, "PSP 480x272 / 16-bit retro mode (P)");
 }
 

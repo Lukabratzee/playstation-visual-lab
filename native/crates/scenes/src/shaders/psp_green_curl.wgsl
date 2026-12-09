@@ -45,8 +45,11 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let mid = u.audio.y * react;
     let high = u.audio.z * react;
 
-    // Exact software-accurate PPSSPP Mode 6 olive-green (`rgb(136, 152, 2)`).
-    var col = mix(vec3<f32>(0.515, 0.580, 0.006), vec3<f32>(0.550, 0.612, 0.012), uv.y * 0.5);
+    // Exact software-accurate PPSSPP Mode 6 olive-green (`rgb(136, 152, 2)`) in Original mode;
+    // switches cleanly to the chosen Theme Colour backdrop when a fixed colour is selected.
+    let orig_bg = mix(vec3<f32>(0.515, 0.580, 0.006), vec3<f32>(0.550, 0.612, 0.012), uv.y * 0.5);
+    let theme_bg = mix(u.palette_bot.rgb * 0.82, u.palette_top.rgb * 0.95, uv.y * 0.5);
+    var col = select(orig_bg, theme_bg, has_custom_theme());
 
     let anchor = vec2<f32>(0.18 * sin(t * 0.37), 0.03 + 0.12 * cos(t * 0.29));
     let pal_phase = t * 0.075;

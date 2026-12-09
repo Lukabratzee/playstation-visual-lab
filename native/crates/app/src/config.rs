@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use psvl_core::{FidelityMode, SceneSettings, ThemeColor};
+use psvl_core::{FidelityMode, OverlayStyle, SceneSettings, ThemeColor};
 use psvl_scenes::SceneId;
 
 #[derive(Clone, Debug)]
@@ -83,6 +83,14 @@ pub fn load() -> SavedConfig {
             "gaia_high_res" => {
                 cfg.settings.gaia_high_res = v != "false";
             }
+            "overlay_style" => {
+                if let Some(style) = OverlayStyle::from_slug(v) {
+                    cfg.settings.overlay_style = style;
+                }
+            }
+            "overlay_only_when_playing" => {
+                cfg.settings.overlay_only_when_playing = v == "true";
+            }
             _ => {}
         }
     }
@@ -99,7 +107,7 @@ pub fn save(scene: SceneId, settings: &SceneSettings) {
         FidelityMode::Enhanced => "enhanced",
     };
     let body = format!(
-        "scene={}\ntheme={:?}\nmode={}\nsensitivity={:.3}\nreactivity={:.3}\nintensity={:.3}\nretro_pixel_mode={}\ngaia_camera={}\ngaia_high_res={}\n",
+        "scene={}\ntheme={:?}\nmode={}\nsensitivity={:.3}\nreactivity={:.3}\nintensity={:.3}\nretro_pixel_mode={}\ngaia_camera={}\ngaia_high_res={}\noverlay_style={}\noverlay_only_when_playing={}\n",
         scene.info().id,
         settings.theme,
         mode,
@@ -109,6 +117,8 @@ pub fn save(scene: SceneId, settings: &SceneSettings) {
         settings.retro_pixel_mode,
         settings.gaia_camera,
         settings.gaia_high_res,
+        settings.overlay_style.slug(),
+        settings.overlay_only_when_playing,
     );
     let _ = std::fs::write(&path, body);
 }

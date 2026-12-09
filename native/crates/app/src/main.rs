@@ -6,6 +6,8 @@ mod audio_live;
 mod cli;
 mod config;
 mod gpu;
+mod now_playing;
+mod overlay;
 mod snapshot;
 mod ui;
 
@@ -27,6 +29,8 @@ use winit::window::{Fullscreen, Window, WindowId};
 use crate::audio_live::{LiveAudioSource, LiveKind};
 use crate::cli::{Cli, SourceChoice};
 use crate::gpu::Gpu;
+use crate::now_playing::NowPlayingMonitor;
+use crate::overlay::{OverlayParams, OverlayRenderer};
 use crate::ui::{Controls, Diagnostics};
 
 const DEFAULT_SAMPLE_RATE: u32 = 48_000;
@@ -67,11 +71,13 @@ struct Stats {
 struct State {
     // Field order is drop order: GPU-backed objects go before the window.
     // All 10 scenes are pre-compiled & cached so Left/Right scene switches take 0.00 ms (zero hitch).
+    overlay: OverlayRenderer,
     scenes: Vec<Box<dyn Scene>>,
     egui: EguiLayer,
     gpu: Gpu,
     window: Arc<Window>,
 
+    now_playing: NowPlayingMonitor,
     scene_id: SceneId,
     clock: AnimationClock,
     analyzer: Analyzer,
@@ -102,6 +108,9 @@ impl State {
         }
         if let Some(high_res) = cli.gaia_high_res {
             settings.gaia_high_res = high_res;
+        }
+        if let Some(overlay) = cli.overlay {
+            settings.overlay_style = overlay;
         }
         if let Some(mode) = cli.mode {
             settings.fidelity_mode = mode;
@@ -155,10 +164,12 @@ impl State {
         let now = Instant::now();
 
         Ok(Self {
+            overlay: OverlayRenderer::new(),
             scenes,
             egui,
             gpu,
             window,
+            now_playing: NowPlayingMonitor::spawn(),
             scene_id,
             clock,
             analyzer: Analyzer::new(sample_rate),
@@ -250,6 +261,9 @@ impl State {
                         let count = GAIA_CAMERA_NAMES.len() as u8;
                         self.controls.settings.gaia_camera = (self.controls.settings.gaia_camera + count - 1) % count;
                     }
+                    _ if s.eq_ignore_ascii_case("o") => {
+                        self.controls.settings.overlay_style = self.controls.settings.overlay_style.next();
+                    }
                     _ => {}
                 }
             }
@@ -317,6 +331,7 @@ impl State {
             .map(|id| psvl_scenes::create(id, &self.gpu.device, self.gpu.config.format))
             .collect();
         self.egui = EguiLayer::new(&self.window, &self.gpu);
+        self.overlay.reset_textures();
         self.device_recoveries += 1;
         eprintln!("psvl: recovered on {:?} / {:?}", self.gpu.info.name, self.gpu.info.backend);
         Ok(())
@@ -377,6 +392,7 @@ impl State {
         };
 
         let source_name = self.source.as_ref().map_or("none", |s| s.name());
+        let current_track = self.now_playing.current();
         let raw_input = self.egui.state.take_egui_input(&self.window);
         let diag = Diagnostics {
             scene: self.scene_id.info(),
@@ -390,11 +406,32 @@ impl State {
             source_name,
             source_error: self.source_error.as_deref(),
             spectrum: &spectrum,
+            now_playing: current_track.as_ref(),
             device_recoveries: self.device_recoveries,
         };
+        let fallback_label = ui::source_label(self.active_source);
+        let clock_time = self.clock.time();
+        let clock_paused = self.clock.is_paused();
+        let active_scene_id = self.scene_id;
         let ctx = self.egui.ctx.clone();
         let egui::FullOutput { platform_output, textures_delta, shapes, pixels_per_point, .. } =
-            ctx.run(raw_input, |ctx| ui::draw(ctx, &mut self.controls, &diag));
+            ctx.run(raw_input, |ctx| {
+                ui::draw(ctx, &mut self.controls, &diag);
+                let canvas = egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| ui.max_rect()).inner;
+                self.overlay.draw(
+                    ctx,
+                    &OverlayParams {
+                        canvas,
+                        style: self.controls.settings.overlay_style,
+                        scene: active_scene_id,
+                        live_track: current_track.as_ref(),
+                        only_when_playing: self.controls.settings.overlay_only_when_playing,
+                        fallback_source_label: fallback_label,
+                        clock_time_secs: clock_time,
+                        clock_paused,
+                    },
+                );
+            });
         self.egui.state.handle_platform_output(&self.window, platform_output);
 
         let output = match self.gpu.surface.get_current_texture() {
@@ -615,6 +652,9 @@ fn main() -> ExitCode {
         if let Some(high_res) = cli.gaia_high_res {
             settings.gaia_high_res = high_res;
         }
+        if let Some(overlay) = cli.overlay {
+            settings.overlay_style = overlay;
+        }
         if let Some(mode) = cli.mode {
             settings.fidelity_mode = mode;
         }
@@ -623,7 +663,16 @@ fn main() -> ExitCode {
             _ => Some(Signal::Pulse75Bpm),
         };
         let frame_index = cli.frames.unwrap_or(60);
-        return match snapshot::render_snapshot(snapshot_path, scene_id, signal, &settings, cli.seed, frame_index) {
+        let draw_overlay = cli.overlay.is_some();
+        return match snapshot::render_snapshot(
+            snapshot_path,
+            scene_id,
+            signal,
+            &settings,
+            cli.seed,
+            frame_index,
+            draw_overlay,
+        ) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("psvl: snapshot failed: {error}");

@@ -2,10 +2,11 @@
 
 use egui::{Color32, Frame, Margin, RichText};
 use psvl_audio_core::Signal;
-use psvl_core::{AnimationClock, ClockMode, FidelityMode, SceneSettings, SpectrumFrame, ThemeColor};
+use psvl_core::{AnimationClock, ClockMode, FidelityMode, OverlayStyle, SceneSettings, SpectrumFrame, ThemeColor};
 use psvl_scenes::{GAIA_CAMERA_NAMES, SceneId, SceneInfo};
 
 use crate::cli::SourceChoice;
+use crate::now_playing::NowPlayingTrack;
 
 /// Everything the user can change, plus one-shot requests the host consumes once per frame.
 pub struct Controls {
@@ -32,6 +33,7 @@ pub struct Diagnostics<'a> {
     pub source_name: &'a str,
     pub source_error: Option<&'a str>,
     pub spectrum: &'a SpectrumFrame,
+    pub now_playing: Option<&'a NowPlayingTrack>,
     pub device_recoveries: u32,
 }
 
@@ -45,7 +47,7 @@ const SOURCES: [SourceChoice; 7] = [
     SourceChoice::Synthetic(Signal::Sweep),
 ];
 
-fn source_label(source: SourceChoice) -> &'static str {
+pub(crate) fn source_label(source: SourceChoice) -> &'static str {
     match source {
         SourceChoice::LiveSystem => {
             #[cfg(target_os = "windows")]
@@ -89,6 +91,8 @@ pub fn draw(ctx: &egui::Context, controls: &mut Controls, diag: &Diagnostics<'_>
             ui.separator();
             audio(ui, controls, diag);
             ui.separator();
+            music_overlay(ui, &mut controls.settings, diag);
+            ui.separator();
 
             let cam_count = GAIA_CAMERA_NAMES.len() as u8;
             ui.horizontal_wrapped(|ui| {
@@ -105,11 +109,14 @@ pub fn draw(ctx: &egui::Context, controls: &mut Controls, diag: &Diagnostics<'_>
                 if ui.button("Next Angle (C)").clicked() {
                     controls.settings.gaia_camera = (controls.settings.gaia_camera + 1) % cam_count;
                 }
+                if ui.button("Overlay (O)").clicked() {
+                    controls.settings.overlay_style = controls.settings.overlay_style.next();
+                }
             });
             ui.add_space(4.0);
             ui.label(
                 RichText::new(
-                    "Keys: \u{2190}/\u{2192} scene \u{b7} \u{2191}/\u{2193} colour \u{b7} C/V angle \u{b7} [/] gain \u{b7} 1-0 jump",
+                    "Keys: \u{2190}/\u{2192} scene \u{b7} \u{2191}/\u{2193} colour \u{b7} C/V angle \u{b7} O overlay \u{b7} [/] gain",
                 )
                 .small()
                 .weak(),
@@ -270,6 +277,40 @@ fn audio(ui: &mut egui::Ui, controls: &mut Controls, diag: &Diagnostics<'_>) {
     if controls.source != SourceChoice::Off && spectrum.silent {
         ui.label(RichText::new("waiting for audio signal...").small().color(AMBER));
     }
+}
+
+fn music_overlay(ui: &mut egui::Ui, settings: &mut SceneSettings, diag: &Diagnostics<'_>) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Music Overlay (O)").strong());
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.small_button("\u{25b6}").on_hover_text("Cycle overlay (O)").clicked() {
+                settings.overlay_style = settings.overlay_style.next();
+            }
+        });
+    });
+
+    egui::ComboBox::from_id_salt("overlay_combo").width(295.0).selected_text(settings.overlay_style.label()).show_ui(
+        ui,
+        |ui| {
+            for style in OverlayStyle::ALL {
+                ui.selectable_value(&mut settings.overlay_style, style, style.label());
+            }
+        },
+    );
+
+    if let Some(track) = diag.now_playing {
+        let state_tag = if track.is_playing { "\u{25b6}" } else { "\u{23f8}" };
+        let summary = if track.artist.is_empty() {
+            format!("{state_tag} {}: {}", track.source_app, track.title)
+        } else {
+            format!("{state_tag} {}: {} \u{2014} {}", track.source_app, track.title, track.artist)
+        };
+        ui.label(RichText::new(summary).small().color(CYAN));
+    } else {
+        ui.label(RichText::new("Auto-detects Spotify, Apple Music, WMP, VLC & web players").small().weak());
+    }
+
+    ui.checkbox(&mut settings.overlay_only_when_playing, "Hide overlay when no player is open");
 }
 
 fn diagnostics(ui: &mut egui::Ui, controls: &mut Controls, diag: &Diagnostics<'_>) {

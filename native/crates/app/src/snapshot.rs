@@ -5,10 +5,14 @@
 
 use std::error::Error;
 use std::path::Path;
+use std::time::Instant;
 
 use psvl_audio_core::{Analyzer, AudioSource, Signal, SyntheticSource};
-use psvl_core::{AnimationClock, SceneSettings, SpectrumFrame};
+use psvl_core::{AnimationClock, OverlayStyle, SceneSettings, SpectrumFrame};
 use psvl_scenes::{FrameInputs, SceneId};
+
+use crate::now_playing::NowPlayingTrack;
+use crate::overlay::{OverlayParams, OverlayRenderer};
 
 const DEFAULT_WIDTH: u32 = 1280;
 const DEFAULT_HEIGHT: u32 = 720;
@@ -21,6 +25,7 @@ pub fn render_snapshot(
     settings: &SceneSettings,
     seed: u64,
     frame_index: u64,
+    draw_overlay: bool,
 ) -> Result<(), Box<dyn Error>> {
     let instance =
         wgpu::Instance::new(&wgpu::InstanceDescriptor { backends: wgpu::Backends::PRIMARY, ..Default::default() });
@@ -91,6 +96,69 @@ pub fn render_snapshot(
         });
         scene.render(&mut pass);
     }
+
+    let mut extra_commands = Vec::new();
+    if draw_overlay && settings.overlay_style != OverlayStyle::Off {
+        let egui_ctx = egui::Context::default();
+        let mut egui_renderer = egui_wgpu::Renderer::new(&device, format, egui_wgpu::RendererOptions::default());
+        let mut overlay = OverlayRenderer::new();
+        let sample_track = NowPlayingTrack {
+            source_app: "Music Player".to_owned(),
+            title: "Dark & Long".to_owned(),
+            artist: "Underworld".to_owned(),
+            album: "A Tribute To Lara Croft".to_owned(),
+            track_number: Some(3),
+            track_count: Some(7),
+            codec: Some("AAC".to_owned()),
+            duration_secs: Some(249.0),
+            position_secs: Some(45.0),
+            sampled_at: Instant::now(),
+            is_playing: true,
+            track_key: "snapshot-sample".to_owned(),
+            artwork: None,
+        };
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w as f32, h as f32));
+        let raw_input = egui::RawInput { screen_rect: Some(rect), ..Default::default() };
+        let full_output = egui_ctx.run(raw_input, |ctx| {
+            overlay.draw(
+                ctx,
+                &OverlayParams {
+                    canvas: rect,
+                    style: settings.overlay_style,
+                    scene: scene_id,
+                    live_track: Some(&sample_track),
+                    only_when_playing: false,
+                    fallback_source_label: "Snapshot",
+                    clock_time_secs: clock.time(),
+                    clock_paused: false,
+                },
+            );
+        });
+        for (id, delta) in &full_output.textures_delta.set {
+            egui_renderer.update_texture(&device, &queue, *id, delta);
+        }
+        let paint_jobs = egui_ctx.tessellate(full_output.shapes, full_output.pixels_per_point);
+        let screen = egui_wgpu::ScreenDescriptor { size_in_pixels: [w, h], pixels_per_point: 1.0 };
+        extra_commands = egui_renderer.update_buffers(&device, &queue, &mut encoder, &paint_jobs, &screen);
+        {
+            let mut pass = encoder
+                .begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("snapshot overlay"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                })
+                .forget_lifetime();
+            egui_renderer.render(&mut pass, &paint_jobs, &screen);
+        }
+    }
+
     encoder.copy_texture_to_buffer(
         wgpu::TexelCopyTextureInfo {
             texture: &texture,
@@ -104,7 +172,7 @@ pub fn render_snapshot(
         },
         size,
     );
-    queue.submit([encoder.finish()]);
+    queue.submit(extra_commands.into_iter().chain(std::iter::once(encoder.finish())));
 
     readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.expect("snapshot map failed"));
     device.poll(wgpu::PollType::wait_indefinitely())?;

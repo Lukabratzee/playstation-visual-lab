@@ -23,6 +23,61 @@ pub enum FidelityMode {
     Enhanced,
 }
 
+/// Console "Now Playing" HUD overlay style.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OverlayStyle {
+    /// Match the active visualiser's console (PS3 XMB on PS3 scenes, PSP 6.61 on PSP scenes).
+    #[default]
+    Auto,
+    /// PS3 XMB Music Player overlay (bottom-left album/music-note tile + Track & Artist / Album).
+    Ps3,
+    /// PSP 6.61 Visual Player overlay (top album header, track badge, codec pill, bottom blue progress bar).
+    Psp,
+    /// Hide the Now Playing overlay completely.
+    Off,
+}
+
+impl OverlayStyle {
+    pub const ALL: [Self; 4] = [Self::Auto, Self::Ps3, Self::Psp, Self::Off];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto (Match Console)",
+            Self::Ps3 => "PS3 XMB Overlay",
+            Self::Psp => "PSP 6.61 Overlay",
+            Self::Off => "Off",
+        }
+    }
+
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Ps3 => "ps3",
+            Self::Psp => "psp",
+            Self::Off => "off",
+        }
+    }
+
+    pub fn from_slug(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "auto" => Some(Self::Auto),
+            "ps3" | "xmb" => Some(Self::Ps3),
+            "psp" | "psp661" => Some(Self::Psp),
+            "off" | "none" => Some(Self::Off),
+            _ => None,
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Auto => Self::Ps3,
+            Self::Ps3 => Self::Psp,
+            Self::Psp => Self::Off,
+            Self::Off => Self::Auto,
+        }
+    }
+}
+
 /// User-adjustable scene parameters. Defaults match the browser prototype
 /// (`web/index.html`: reactivity 40 %, intensity 75 %, hue 0 deg) so native and
 /// browser studies can be compared like for like.
@@ -54,6 +109,10 @@ pub struct SceneSettings {
     /// `false` = authentic PS3 Classic RSX shader grading (crisp 4K detail with PS3 warm rose clouds,
     /// petrol-teal oceans, thin icy-cyan/sunset-horn limb, RSX glint bloom, and twilight storm flashes).
     pub gaia_high_res: bool,
+    /// Console "Now Playing" music overlay style (`Auto`, `Ps3`, `Psp`, `Off`).
+    pub overlay_style: OverlayStyle,
+    /// When true, hide the overlay unless an external media player track is actively detected.
+    pub overlay_only_when_playing: bool,
 }
 
 impl Default for SceneSettings {
@@ -70,6 +129,8 @@ impl Default for SceneSettings {
             retro_pixel_mode: false,
             gaia_camera: 0,
             gaia_high_res: true,
+            overlay_style: OverlayStyle::Auto,
+            overlay_only_when_playing: false,
         }
     }
 }

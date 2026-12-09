@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use psvl_audio_core::Signal;
-use psvl_core::{DEFAULT_SEED, FidelityMode, ThemeColor};
+use psvl_core::{DEFAULT_SEED, FidelityMode, OverlayStyle, ThemeColor};
 use psvl_scenes::SceneId;
 
 pub const USAGE: &str = "\
@@ -19,6 +19,7 @@ OPTIONS:
                                              green, violet, teal, blue, purple, amber, brown, red)
   --camera <0..8>                            Gaia camera angle (0 = auto cycle, 1..8 = lock angle)
   --gaia-style <classic|4k>                  Gaia look (classic = PS3 RSX grading, 4k = true-colour 4K)
+  --overlay <auto|ps3|psp|off>               Now Playing music overlay (default: auto)
   --source <live|mic|off|silence|tone|pulse|sweep>
                                              Audio source to analyse (default: live)
   --mode <authentic|enhanced>                Fidelity profile (default: enhanced)
@@ -39,7 +40,8 @@ KEYS:
   Up/Down      Previous / Next theme colour  C / V    Next / Prev Gaia camera angle
   F            Fullscreen (Esc exits)        H        Show / hide control panel
   M            Authentic / Enhanced mode     P        PSP Retro 480x272 / 16-bit toggle
-  [ / ]        Audio sensitivity -/+         Space/R  Pause / Restart animation";
+  O            Cycle PS3 / PSP music HUD     Space/R  Pause / Restart animation
+  [ / ]        Audio sensitivity -/+";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SourceChoice {
@@ -55,6 +57,7 @@ pub struct Cli {
     pub theme: Option<ThemeColor>,
     pub camera: Option<u8>,
     pub gaia_high_res: Option<bool>,
+    pub overlay: Option<OverlayStyle>,
     pub source: SourceChoice,
     pub mode: Option<FidelityMode>,
     pub fullscreen: bool,
@@ -73,6 +76,7 @@ impl Default for Cli {
             theme: None,
             camera: None,
             gaia_high_res: None,
+            overlay: None,
             source: SourceChoice::LiveSystem,
             mode: None,
             fullscreen: false,
@@ -121,6 +125,13 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Option<Cli>, Str
                     "4k" | "high-res" => true,
                     other => return Err(format!("unknown --gaia-style `{other}` (expected classic or 4k)")),
                 });
+            }
+            "--overlay" => {
+                let raw = value("--overlay")?;
+                cli.overlay = Some(
+                    OverlayStyle::from_slug(&raw)
+                        .ok_or_else(|| format!("unknown --overlay `{raw}` (expected auto, ps3, psp, or off)"))?,
+                );
             }
             "--source" => {
                 cli.source = match value("--source")?.as_str() {
@@ -184,6 +195,10 @@ mod tests {
             "ps3/gaia",
             "--theme",
             "blue",
+            "--gaia-style",
+            "classic",
+            "--overlay",
+            "psp",
             "--source",
             "pulse",
             "--mode",
@@ -203,6 +218,8 @@ mod tests {
         .unwrap();
         assert_eq!(cli.scene, Some(SceneId::Ps3Gaia));
         assert_eq!(cli.theme, Some(ThemeColor::Blue));
+        assert_eq!(cli.gaia_high_res, Some(false));
+        assert_eq!(cli.overlay, Some(OverlayStyle::Psp));
         assert_eq!(cli.source, SourceChoice::Synthetic(Signal::Pulse75Bpm));
         assert_eq!(cli.mode, Some(FidelityMode::Authentic));
         assert!(cli.fullscreen);

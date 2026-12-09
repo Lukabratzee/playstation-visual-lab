@@ -22,3 +22,12 @@ wgpu = "27.0.1"
 winit = "0.30.13"
 pollster = "1.0.1"
 cpal = "0.15"
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61", features = [
+    "Foundation",
+    "Foundation_Collections",
+    "Media_Control",
+    "Storage_Streams",
+] }

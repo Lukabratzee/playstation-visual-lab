@@ -44,10 +44,20 @@ fn intersect_sphere(ro: vec3<f32>, rd: vec3<f32>, radius: f32) -> vec2<f32> {
     return vec2<f32>(-b - s, -b + s);
 }
 
-fn sample_day_rgb(uv: vec2<f32>) -> vec3<f32> {
-    // Both PS3 Classic and High-Res (4K) sample the full crisp 4096x2048 Earth map —
-    // 1080p RPCS3 captures (`still01`, `still05`, `still09`) confirm the real PS3 RSX Gaia is sharp, never blurry.
-    return textureSampleLevel(t_day, s_earth, uv, 0.0).rgb;
+fn sample_day_rgb(uv: vec2<f32>, high_res: bool) -> vec3<f32> {
+    if (high_res) {
+        return textureSampleLevel(t_day, s_earth, uv, 0.0).rgb;
+    }
+    // 1:1 pixel audit of lossless 1080p RPCS3 captures (`rpcs3_1to1_crop_mexico.png`) shows:
+    // The 3D sphere limb, Rayleigh rim, and specular lighting render natively at full 1080p/window
+    // resolution, while the flash-ROM continent albedo texture has a 2048x1024 bilinear footprint.
+    let d = vec2<f32>(1.0 / 4096.0, 1.0 / 2048.0) * 0.85;
+    return 0.25 * (
+        textureSampleLevel(t_day, s_earth, vec2<f32>(fract(uv.x - d.x), clamp(uv.y - d.y, 0.001, 0.999)), 0.0).rgb +
+        textureSampleLevel(t_day, s_earth, vec2<f32>(fract(uv.x + d.x), clamp(uv.y - d.y, 0.001, 0.999)), 0.0).rgb +
+        textureSampleLevel(t_day, s_earth, vec2<f32>(fract(uv.x - d.x), clamp(uv.y + d.y, 0.001, 0.999)), 0.0).rgb +
+        textureSampleLevel(t_day, s_earth, vec2<f32>(fract(uv.x + d.x), clamp(uv.y + d.y, 0.001, 0.999)), 0.0).rgb
+    );
 }
 
 fn sample_cloud_density(n: vec3<f32>, cloud_lon: f32, high_res: bool) -> f32 {
@@ -249,7 +259,8 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     }
 
     let high_res = (u.flags & 4u) != 0u;
-    let atmo_radius = select(1.016, 1.026, high_res);
+    // 1:1 pixel audit (`rpcs3_1to1_crop_clouds.png`): PS3 outer atmospheric shell is razor-tight (~4 px at 1080p = 1.011R).
+    let atmo_radius = select(1.0115, 1.024, high_res);
     let tilt = 0.28;
     let hit = intersect_sphere(ro, rd, 1.0);
     let atmo_hit = intersect_sphere(ro, rd, atmo_radius);
@@ -263,29 +274,30 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
 
         let n_geo = rot_x(n_world, tilt);
         let uv_surf = sphere_uv(n_geo, surf_lon);
-        let day_tex = sample_day_rgb(uv_surf);
+        let day_tex = sample_day_rgb(uv_surf, high_res);
         let masks = textureSampleLevel(t_masks, s_earth, uv_surf, 0.0).rgb;
         let water_mask = smoothstep(0.18, 0.65, masks.g);
         let city_mask = masks.b;
 
         let sun_geo = rot_x(sun_dir, tilt);
-        // Both modes render crisp directional mountain/coastline normal-bump relief (`silence_still09.png` Mexico ridges)!
+        // Strong embossed tangent-space mountain relief (`rpcs3_1to1_crop_mexico.png` Sierra Madre ridges)!
         var topo_bump = 1.0;
         if (water_mask < 0.5) {
-            let uv_sun = sphere_uv(normalize(n_geo + sun_geo * 0.0011), surf_lon);
+            let bump_step = select(0.0016, 0.0010, high_res);
+            let uv_sun = sphere_uv(normalize(n_geo + sun_geo * bump_step), surf_lon);
             let l0 = dot(day_tex, vec3<f32>(0.333));
-            let l1 = dot(textureSampleLevel(t_day, s_earth, uv_sun, 0.0).rgb, vec3<f32>(0.333));
-            let bump_strength = select(1.65, 2.05, high_res);
-            topo_bump = clamp(1.0 + (l0 - l1) * bump_strength, 0.70, 1.35);
+            let l1 = dot(sample_day_rgb(uv_sun, high_res), vec3<f32>(0.333));
+            let bump_strength = select(2.65, 2.05, high_res);
+            topo_bump = clamp(1.0 + (l0 - l1) * bump_strength, 0.62, 1.45);
         }
 
         let luma_day = dot(day_tex, vec3<f32>(0.299, 0.587, 0.114));
         var land_col = vec3<f32>(0.0);
         var ocean_col = vec3<f32>(0.0);
         if (!high_res) {
-            // PS3 Classic RSX Grading (`75bpm_pulse_still05.png`, `dark-and-long_acc1_still05.png`):
+            // PS3 Classic RSX Grading (`75bpm_pulse_still05.png`, `rpcs3_1to1_crop_mexico.png`):
             // Dusty bronze-taupe / muted olive continents + deep dark petrol-teal / slate ocean.
-            land_col = mix(vec3<f32>(luma_day), day_tex, 0.34) * vec3<f32>(0.76, 0.63, 0.58) * 0.68 * topo_bump;
+            land_col = mix(vec3<f32>(luma_day), day_tex, 0.32) * vec3<f32>(0.78, 0.62, 0.56) * 0.68 * topo_bump;
             ocean_col = mix(
                 vec3<f32>(0.003, 0.018, 0.036),
                 vec3<f32>(0.018, 0.095, 0.142),
@@ -293,10 +305,10 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
             );
         } else {
             // High-Res (4K) True-Colour NASA Blue Marble: vibrant natural emerald/ochre land & deep sapphire ocean.
-            land_col = mix(vec3<f32>(luma_day), day_tex, 0.82) * vec3<f32>(0.90, 0.88, 0.84) * 0.82 * topo_bump;
+            land_col = mix(vec3<f32>(luma_day), day_tex, 0.85) * vec3<f32>(0.92, 0.90, 0.86) * 0.84 * topo_bump;
             ocean_col = mix(
-                vec3<f32>(0.004, 0.024, 0.068),
-                vec3<f32>(0.018, 0.098, 0.205),
+                vec3<f32>(0.004, 0.026, 0.072),
+                vec3<f32>(0.020, 0.105, 0.220),
                 clamp(day_tex.b * 1.55, 0.0, 1.0),
             );
         }
@@ -310,8 +322,14 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         let n_cloud_w = normalize(ro + rd * max(cloud_hit.x, hit.x));
         let n_cloud_geo = rot_x(n_cloud_w, tilt);
         let clouds = sample_cloud_density(n_cloud_geo, cloud_lon, high_res);
-        let cloud_sun_ahead = sample_cloud_density(normalize(n_cloud_geo + sun_geo * 0.0022), cloud_lon, high_res);
-        let cloud_relief = clamp(1.0 - max(cloud_sun_ahead - clouds, 0.0) * 1.65, 0.42, 1.20);
+        // 1:1 pixel audit (`rpcs3_1to1_crop_clouds.png`): PS3 lights clouds with strong 3D bump-normal embossing
+        // so every stratocumulus cloudlet has a warm rose sunlit crest and a dark slate-blue shadowed flank!
+        let cloud_step = select(0.0019, 0.0022, high_res);
+        let cloud_sun_ahead = sample_cloud_density(normalize(n_cloud_geo + sun_geo * cloud_step), cloud_lon, high_res);
+        let cloud_sun_behind = sample_cloud_density(normalize(n_cloud_geo - sun_geo * cloud_step), cloud_lon, high_res);
+        let cloud_slope = cloud_sun_behind - cloud_sun_ahead;
+        let emboss_gain = select(2.35, 1.35, high_res);
+        let cloud_relief = clamp(1.0 + cloud_slope * emboss_gain, 0.32, 1.48);
 
         let day_lit = smoothstep(-0.08, 0.48, ndl);
         let twilight = exp(-pow((ndl - 0.04) * 4.2, 2.0));
@@ -321,88 +339,80 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         let vdh = max(dot(view_dir, half_v), 0.0);
         let fresnel_water = 0.08 + 0.92 * pow(1.0 - vdh, 3.6);
         let swell = 0.55 + 0.90 * smoothstep(0.32, 0.72, fbm(uv_surf * vec2<f32>(150.0, 75.0) + vec2<f32>(t * 0.03, 0.0)));
-        let spec_core = pow(ndh, select(85.0, 120.0, high_res)) * select(22.0, 14.0, high_res) * swell;
-        let spec_sheen = pow(ndh, 28.0) * select(0.95, 0.70, high_res) * swell;
+        let spec_core = pow(ndh, select(90.0, 120.0, high_res)) * select(24.0, 14.0, high_res) * swell;
+        // 1:1 pixel audit (`rpcs3_1to1_crop_mexico.png`): broad, silky warm rose-mauve grazing ocean sheen on PS3!
+        let spec_sheen = pow(ndh, select(14.0, 30.0, high_res)) * select(1.45, 0.70, high_res) * mix(0.65, 1.0, swell);
         let sun_glint = (spec_core + spec_sheen)
             * fresnel_water
             * water_mask
             * shadow_factor
             * (1.0 - clouds * 0.88)
-            * smoothstep(-0.02, 0.22, ndl);
+            * smoothstep(-0.04, 0.22, ndl);
 
-        var planet = albedo * (0.0005 + day_lit * shadow_factor * 1.32);
-        let glint_tint = select(vec3<f32>(1.0, 0.82, 0.86), vec3<f32>(1.0, 0.95, 0.90), high_res);
+        var planet = albedo * (0.0004 + day_lit * shadow_factor * 1.32);
+        let glint_tint = select(vec3<f32>(0.96, 0.74, 0.80), vec3<f32>(1.0, 0.95, 0.90), high_res);
         planet += glint_tint * sun_glint * (1.0 + bass * 0.35);
 
-        let cloud_day = smoothstep(-0.12, 0.50, ndl) * cloud_relief;
+        let cloud_day = smoothstep(-0.10, 0.50, ndl) * cloud_relief;
         var cloud_tint = vec3<f32>(1.0);
         if (!high_res) {
-            // PS3 Classic signature warm pinkish-ivory / dusty-rose clouds (`still01`, `still05`, `75bpm_still05`)!
-            cloud_tint = mix(vec3<f32>(0.90, 0.80, 0.85), vec3<f32>(0.78, 0.55, 0.63), twilight * 0.85);
+            // PS3 Classic signature warm pinkish-ivory / dusty-rose clouds (`rpcs3_1to1_crop_clouds.png`)!
+            cloud_tint = mix(vec3<f32>(0.88, 0.78, 0.83), vec3<f32>(0.78, 0.54, 0.62), twilight * 0.88);
         } else {
             // High-Res (4K) crisp pure-white clouds warming to golden-coral at sunset.
             cloud_tint = mix(vec3<f32>(0.96, 0.98, 1.00), vec3<f32>(0.98, 0.76, 0.66), twilight * 0.82);
         }
 
         let forward_bloom = pow(ndh, 24.0) * fresnel_water * smoothstep(-0.02, 0.24, ndl) * pow(clouds, 0.75) * 11.5;
-        // On PS3 Classic (`silence_still01.png`), cloud rims immediately bordering the scorching white solar glint
-        // catch an electric-cyan RSX HDR bloom!
         let classic_cyan_edge = select(
             pow(ndh, 48.0) * smoothstep(0.20, 0.55, clouds) * smoothstep(0.92, 0.45, clouds) * 6.5,
             0.0,
             high_res,
         );
-        let cloud_col = cloud_tint * cloud_day * select(1.18, 1.26, high_res)
+        let cloud_col = cloud_tint * cloud_day * select(1.16, 1.26, high_res)
             + glint_tint * forward_bloom
             + vec3<f32>(0.22, 0.94, 1.0) * classic_cyan_edge;
         planet = mix(planet, cloud_col, clouds * 0.96);
 
-        // On PS3 (`silence_still09.png`), city lights emerge right inside the warm dusk/terminator band!
-        let dusk_onset = select(0.20, 0.06, high_res);
-        let night_mask = smoothstep(dusk_onset, -0.14, ndl) * (1.0 - water_mask * 0.92);
-        let city_glow = pow(city_mask, 1.70) * 1.65;
-        let city_pin = pow(city_mask, 4.4) * 2.8;
-        let cities = vec3<f32>(1.0, 0.54, 0.28) * city_glow + vec3<f32>(0.80, 0.98, 1.0) * city_pin;
-        let city_vis = select(1.0, 0.25, show_eclipse_corona);
-        planet += cities * night_mask * (1.0 - clouds * 0.40) * city_vis * (1.0 + bass * 0.4);
-
-        // PS3 Classic twilight/night thunderstorm lightning cells (`silence_still09.png` bright cyan-white cloud flashes)!
-        if (!high_res && clouds > 0.26 && ndl < 0.14) {
-            let storm_grid = uv_surf * vec2<f32>(72.0, 36.0);
-            let st_cell = vec2<i32>(floor(storm_grid));
-            let st_f = fract(storm_grid) - vec2<f32>(0.5);
-            let st_seed = rand2(st_cell, 97u);
-            if (st_seed > 0.92) {
-                let flash_wave = sin(t * (2.2 + st_seed * 3.5) + st_seed * 41.0);
-                let flash = pow(max(flash_wave, 0.0), 10.0) + 0.18 * step(0.965, st_seed);
-                let sd2 = dot(st_f, st_f);
-                let storm_glow = (exp(-sd2 * 95.0) * 2.6 + exp(-sd2 * 18.0) * 0.65)
-                    * flash
-                    * smoothstep(0.14, -0.06, ndl)
-                    * smoothstep(0.26, 0.55, clouds);
-                planet += vec3<f32>(0.68, 0.98, 1.0) * storm_glow;
-            }
+        if (!high_res) {
+            // 1:1 pixel audit (`rpcs3_1to1_crop_mexico.png` & `silence_still09.png`):
+            // Real PS3 Gaia has NO night-side city lights (night hemisphere is pure pitch black!).
+            // Instead, dense cloud tops & mountain peaks in the grazing sunset/glint zone trigger
+            // Sony's RSX HDR threshold bloom: scorching coral-white core + soft cyan-teal outer spill!
+            let grazing_zone = smoothstep(-0.04, 0.12, ndl) * smoothstep(0.46, 0.14, ndl) * (0.45 + 0.55 * fresnel_water);
+            let peak_trigger = smoothstep(0.56, 0.84, clouds * cloud_relief) * grazing_zone;
+            let mountain_peak = (1.0 - water_mask) * smoothstep(1.18, 1.42, topo_bump) * grazing_zone * 0.65;
+            let rsx_hdr = peak_trigger + mountain_peak;
+            planet += vec3<f32>(1.0, 0.62, 0.58) * pow(rsx_hdr, 1.6) * 4.2;
+            planet += vec3<f32>(0.22, 0.88, 0.96) * smoothstep(0.12, 0.65, rsx_hdr) * 0.55;
+        } else {
+            // High-Res (4K) Modern Edition: NOAA DMSP golden night-side city lights across dark continents!
+            let night_mask = smoothstep(0.06, -0.14, ndl) * (1.0 - water_mask * 0.92);
+            let city_glow = pow(city_mask, 1.70) * 1.65;
+            let city_pin = pow(city_mask, 4.4) * 2.8;
+            let cities = vec3<f32>(1.0, 0.56, 0.28) * city_glow + vec3<f32>(0.80, 0.98, 1.0) * city_pin;
+            let city_vis = select(1.0, 0.25, show_eclipse_corona);
+            planet += cities * night_mask * (1.0 - clouds * 0.40) * city_vis * (1.0 + bass * 0.4);
         }
 
         let limb = 1.0 - ndv;
         let sun_limb = smoothstep(-0.28, 0.34, ndl);
-        // Warm ember-orange sunset crescent horn right where the lit limb tapers into night (`silence_acc1_still03.png`)!
         let horn_sunset = exp(-pow((ndl + 0.05) * 7.5, 2.0)) * pow(limb, 5.0);
         let eclipse_warm = select(0.0, smoothstep(0.55, 0.0, p), show_eclipse_corona);
-        let base_rim_col = select(vec3<f32>(0.18, 0.88, 1.0), vec3<f32>(0.12, 0.78, 1.0), high_res);
+        let base_rim_col = select(vec3<f32>(0.22, 0.88, 1.0), vec3<f32>(0.12, 0.78, 1.0), high_res);
         let rim_tint = mix(base_rim_col, vec3<f32>(1.0, 0.48, 0.24), clamp(eclipse_warm * 0.75 + horn_sunset * 0.85, 0.0, 1.0));
 
-        // PS3 Classic has a tighter, cleaner atmospheric edge (`75bpm_still05`, `dark-and-long_still05`)
-        // that blows out to bright RSX cyan-white HDR bloom only when strongly backlit/glinted (`silence_still01`)!
+        // 1:1 pixel audit (`rpcs3_1to1_crop_clouds.png`): smooth slate-cyan Rayleigh inner haze
+        // transitioning cleanly into a razor-tight 2-px icy-white limb!
         let glint_boost = select(1.0 + 1.35 * pow(max(dot(view_dir, -sun_dir), 0.0), 2.0) + 0.75 * pow(ndh, 8.0), 1.0, high_res);
-        let aerial = pow(limb, 2.4) * select(0.28, 0.34, high_res) * smoothstep(-0.12, 0.38, ndl);
-        let rim_cyan = pow(limb, select(7.5, 6.2, high_res)) * select(1.65, 1.85, high_res) * sun_limb * glint_boost;
-        let rim_white = pow(limb, select(20.0, 16.0, high_res)) * select(2.6, 2.4, high_res) * sun_limb * glint_boost;
+        let aerial = pow(limb, select(1.85, 2.4, high_res)) * select(0.42, 0.34, high_res) * smoothstep(-0.12, 0.38, ndl);
+        let rim_cyan = pow(limb, select(8.5, 6.2, high_res)) * select(1.75, 1.85, high_res) * sun_limb * glint_boost;
+        let rim_white = pow(limb, select(24.0, 16.0, high_res)) * select(2.9, 2.4, high_res) * sun_limb * glint_boost;
 
-        let aerial_col = select(vec3<f32>(0.08, 0.34, 0.52), vec3<f32>(0.07, 0.36, 0.66), high_res);
+        let aerial_col = select(vec3<f32>(0.12, 0.40, 0.56), vec3<f32>(0.07, 0.36, 0.66), high_res);
         planet = mix(planet, aerial_col, aerial);
         planet += rim_tint * rim_cyan * (1.0 + high * 0.25);
-        planet += mix(vec3<f32>(0.90, 0.99, 1.0), vec3<f32>(1.0, 0.72, 0.48), clamp(eclipse_warm * 0.6 + horn_sunset, 0.0, 1.0)) * rim_white;
+        planet += mix(vec3<f32>(0.92, 0.99, 1.0), vec3<f32>(1.0, 0.72, 0.48), clamp(eclipse_warm * 0.6 + horn_sunset, 0.0, 1.0)) * rim_white;
 
         col = planet;
     } else if (atmo_hit.x > 0.0 || atmo_hit.y > 0.0) {
@@ -416,14 +426,14 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         let horn_sunset = exp(-pow((ndl_limb + 0.05) * 7.5, 2.0));
         let eclipse_warm = select(0.0, smoothstep(0.55, 0.0, p), show_eclipse_corona);
         let outer_tint = mix(
-            vec3<f32>(0.05, 0.86, 1.0),
+            vec3<f32>(0.08, 0.86, 1.0),
             vec3<f32>(1.0, 0.44, 0.20),
             clamp(eclipse_warm * 0.75 + horn_sunset * 0.90, 0.0, 1.0),
         );
 
-        let inner = exp(-alt * 9.5) * select(2.2, 2.0, high_res);
-        let outer = exp(-alt * 3.6) * select(0.42, 0.48, high_res);
-        col += (mix(vec3<f32>(0.86, 0.98, 1.0), vec3<f32>(1.0, 0.68, 0.42), horn_sunset * 0.85) * inner + outer_tint * outer)
+        let inner = exp(-alt * 10.5) * select(2.3, 2.0, high_res);
+        let outer = exp(-alt * 4.0) * select(0.45, 0.48, high_res);
+        col += (mix(vec3<f32>(0.88, 0.99, 1.0), vec3<f32>(1.0, 0.68, 0.42), horn_sunset * 0.85) * inner + outer_tint * outer)
             * sun_limb
             * (1.0 + bass * 0.25);
     }

@@ -122,6 +122,7 @@ pub(crate) fn decode_artwork_bytes(bytes: &[u8]) -> Option<Arc<ArtworkImage>> {
     Some(Arc::new(ArtworkImage { width, height, rgba: rgba.into_raw() }))
 }
 
+#[allow(dead_code)]
 pub(crate) fn infer_codec_badge(kind_or_source: &str) -> &'static str {
     let lower = kind_or_source.to_ascii_lowercase();
     if lower.contains("apple lossless") || lower.contains("alac") {

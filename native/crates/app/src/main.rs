@@ -83,6 +83,7 @@ struct State {
     analyzer: Analyzer,
     source: Option<Box<dyn AudioSource>>,
     active_source: SourceChoice,
+    source_started: Instant,
     source_error: Option<String>,
     controls: Controls,
     last_pointer_move: Instant,
@@ -175,6 +176,7 @@ impl State {
             analyzer: Analyzer::new(sample_rate),
             source,
             active_source: cli.source,
+            source_started: now,
             source_error,
             controls: Controls {
                 scene: scene_id,
@@ -281,6 +283,7 @@ impl State {
 
         if self.controls.source != self.active_source {
             self.active_source = self.controls.source;
+            self.source_started = Instant::now();
             let (source, err) = open_source(self.active_source);
             let rate = source.as_ref().map_or(DEFAULT_SAMPLE_RATE, |s| s.sample_rate());
             self.source = source;
@@ -410,7 +413,9 @@ impl State {
             device_recoveries: self.device_recoveries,
         };
         let fallback_label = ui::source_label(self.active_source);
-        let clock_time = self.clock.time();
+        // Use continuous audio-source uptime (not scene animation clock) so flipping visualisers
+        // or pressing Restart (R) never resets the fallback `00:XX / LIVE` counter!
+        let live_uptime = self.source_started.elapsed().as_secs_f64();
         let clock_paused = self.clock.is_paused();
         let active_scene_id = self.scene_id;
         let ctx = self.egui.ctx.clone();
@@ -427,7 +432,7 @@ impl State {
                         live_track: current_track.as_ref(),
                         only_when_playing: self.controls.settings.overlay_only_when_playing,
                         fallback_source_label: fallback_label,
-                        clock_time_secs: clock_time,
+                        clock_time_secs: live_uptime,
                         clock_paused,
                     },
                 );

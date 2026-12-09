@@ -111,7 +111,7 @@ impl OverlayRenderer {
                 draw_ps3_xmb(&painter, params.canvas, &info, &icon);
             }
             OverlayStyle::Psp => {
-                draw_psp_661(&painter, params.canvas, &info);
+                draw_psp_661(&painter, params.canvas, &info, art_tex.as_ref());
             }
             OverlayStyle::Auto | OverlayStyle::Off => {}
         }
@@ -287,7 +287,7 @@ fn generate_ps3_music_tile(size: usize) -> ColorImage {
 // PSP 6.61 Visual Player Overlay (`psp_mode7_avi_sheet.png`)
 // ============================================================================
 
-fn draw_psp_661(painter: &egui::Painter, canvas: Rect, info: &ResolvedOverlayInfo) {
+fn draw_psp_661(painter: &egui::Painter, canvas: Rect, info: &ResolvedOverlayInfo, artwork: Option<&TextureHandle>) {
     let scale = (canvas.height() / 720.0).clamp(0.65, 2.6);
 
     // 1. Full-width translucent top header strip (`♫ Album Title` ... `(3/7)`).
@@ -333,34 +333,57 @@ fn draw_psp_661(painter: &egui::Painter, canvas: Rect, info: &ResolvedOverlayInf
         );
     }
 
-    // 2. Left rounded-square track-number badge + Track Title + full-width rule + Artist + Codec pill.
-    let badge_size = 44.0 * scale;
+    // 2. Left square thumbnail (live Album Cover when present on track, or PSP `[Track #]` badge when absent)
+    //    + Track Title + full-width rule + Artist + Codec pill.
+    let badge_size = if artwork.is_some() { 50.0 * scale } else { 44.0 * scale };
     let badge_rect = Rect::from_min_size(
-        Pos2::new(canvas.left() + 20.0 * scale, top_rect.bottom() + 16.0 * scale),
+        Pos2::new(canvas.left() + 20.0 * scale, top_rect.bottom() + 14.0 * scale),
         Vec2::splat(badge_size),
     );
-    let badge_radius = CornerRadius::same((6.0 * scale).round() as u8);
-    painter.rect_filled(badge_rect.translate(Vec2::splat(1.4 * scale)), badge_radius, Color32::from_black_alpha(95));
-    painter.rect_filled(badge_rect, badge_radius, Color32::from_white_alpha(20));
-    painter.rect_stroke(
-        badge_rect,
-        badge_radius,
-        Stroke::new(1.6 * scale, Color32::from_rgb(242, 244, 248)),
-        StrokeKind::Inside,
-    );
 
-    if let Some(n) = info.track_number {
-        draw_shadowed_text(
-            painter,
-            badge_rect.center(),
-            Align2::CENTER_CENTER,
-            &n.to_string(),
-            FontId::new(17.0 * scale, FontFamily::Proportional),
-            Color32::WHITE,
-            scale,
+    if let Some(art_tex) = artwork {
+        // Real PSP 6.61 replaces the `[Track #]` placeholder box with the square embedded album cover!
+        painter.rect_filled(
+            badge_rect.translate(Vec2::new(1.6 * scale, 2.0 * scale)).expand(0.6 * scale),
+            CornerRadius::ZERO,
+            Color32::from_black_alpha(135),
+        );
+        let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+        painter.image(art_tex.id(), badge_rect, uv, Color32::WHITE);
+        painter.rect_stroke(
+            badge_rect,
+            CornerRadius::ZERO,
+            Stroke::new(1.1 * scale, Color32::from_white_alpha(95)),
+            StrokeKind::Inside,
         );
     } else {
-        draw_beamed_note_icon(painter, badge_rect.center(), scale * 1.05);
+        let badge_radius = CornerRadius::same((6.0 * scale).round() as u8);
+        painter.rect_filled(
+            badge_rect.translate(Vec2::splat(1.4 * scale)),
+            badge_radius,
+            Color32::from_black_alpha(95),
+        );
+        painter.rect_filled(badge_rect, badge_radius, Color32::from_white_alpha(20));
+        painter.rect_stroke(
+            badge_rect,
+            badge_radius,
+            Stroke::new(1.6 * scale, Color32::from_rgb(242, 244, 248)),
+            StrokeKind::Inside,
+        );
+
+        if let Some(n) = info.track_number {
+            draw_shadowed_text(
+                painter,
+                badge_rect.center(),
+                Align2::CENTER_CENTER,
+                &n.to_string(),
+                FontId::new(17.0 * scale, FontFamily::Proportional),
+                Color32::WHITE,
+                scale,
+            );
+        } else {
+            draw_beamed_note_icon(painter, badge_rect.center(), scale * 1.05);
+        }
     }
 
     let line_x0 = badge_rect.right() + 16.0 * scale;

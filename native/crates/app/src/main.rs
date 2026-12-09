@@ -556,11 +556,11 @@ fn open_source(choice: SourceChoice) -> (Option<Box<dyn AudioSource>>, Option<St
     match choice {
         SourceChoice::Off => (None, None),
         SourceChoice::Synthetic(sig) => (Some(Box::new(SyntheticSource::new(sig, DEFAULT_SAMPLE_RATE))), None),
-        SourceChoice::LiveSystem => match LiveAudioSource::start(LiveKind::SystemOrDefault) {
+        SourceChoice::LiveSystem => match LiveAudioSource::start(LiveKind::SystemAudio) {
             Ok(src) => (Some(Box::new(src)), None),
             Err(err) => (None, Some(err)),
         },
-        SourceChoice::LiveInput => match LiveAudioSource::start(LiveKind::DefaultInput) {
+        SourceChoice::LiveInput => match LiveAudioSource::start(LiveKind::Microphone) {
             Ok(src) => (Some(Box::new(src)), None),
             Err(err) => (None, Some(err)),
         },

@@ -28,7 +28,14 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         // Map 12 columns cleanly across our 16 log-spaced FFT bands.
         let b_idx = clamp((col_idx * 15) / 11, 0, 15);
         let level = clamp(band_at(b_idx) * (0.85 + react * 0.45), 0.0, 1.0);
-        let lit_rows = 1.0 + level * (rows - 1.0);
+        // In Enhanced mode (default), columns drop cleanly all the way to 0 lit dots on silence;
+        // in Authentic mode (bit 1), Row 0 stays lit as on PSP 6.61 hardware (`psvl_silence_x60`).
+        let auth_mode = (u.flags & 2u) != 0u;
+        let lit_rows = select(
+            select(0.0, 1.0 + level * (rows - 1.0), level > 0.012),
+            1.0 + level * (rows - 1.0),
+            auth_mode,
+        );
         let row_f = f32(row_idx) + 0.5;
 
         let dot_core = smoothstep(0.24, 0.08, d);

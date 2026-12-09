@@ -80,13 +80,15 @@ cat > "${APP_DIR}/Contents/Info.plist" <<EOF
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.music</string>
     <key>LSMinimumSystemVersion</key>
-    <string>13.0</string>
+    <string>14.2</string>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSSupportsAutomaticGraphicsSwitching</key>
     <true/>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>PlayStation Visual Lab analyses the music and system audio your Mac is playing locally in real time to animate PS3 and PSP visualisations. Audio is never recorded or sent anywhere.</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>PlayStation Visual Lab analyses live audio input or loopback audio locally in real time to drive PS3 and PSP visualisations. Audio is never recorded or transmitted.</string>
+    <string>PlayStation Visual Lab uses the microphone only when you explicitly switch Audio Input to Microphone / Line-in. Audio is never recorded or transmitted.</string>
     <key>NSAppleEventsUsageDescription</key>
     <string>PlayStation Visual Lab reads the active track title, artist, album, and artwork from Apple Music, Spotify, and media players to display on the PS3 and PSP Now Playing overlay.</string>
 </dict>

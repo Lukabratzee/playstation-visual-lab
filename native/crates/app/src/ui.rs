@@ -49,16 +49,7 @@ const SOURCES: [SourceChoice; 7] = [
 
 pub(crate) fn source_label(source: SourceChoice) -> &'static str {
     match source {
-        SourceChoice::LiveSystem => {
-            #[cfg(target_os = "windows")]
-            {
-                "Live: System audio (WASAPI)"
-            }
-            #[cfg(not(target_os = "windows"))]
-            {
-                "Live: Audio input (Mic / Loopback)"
-            }
-        }
+        SourceChoice::LiveSystem => "Live: System Audio (Music / Desktop)",
         SourceChoice::LiveInput => "Live: Microphone / Line-in",
         SourceChoice::Off => "Off (audio disabled)",
         SourceChoice::Synthetic(Signal::Silence) => "Test: Silence",

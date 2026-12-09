@@ -101,22 +101,35 @@ impl Analyzer {
 
         fft(&mut self.re, &mut self.im, &self.twiddle_cos, &self.twiddle_sin);
 
+        let is_silent = rms < SILENCE_RMS;
         let scale = 1.0 / FFT_SIZE as f32;
         for k in 0..BIN_COUNT {
-            let magnitude = self.re[k].hypot(self.im[k]) * scale;
-            let smoothed = TIME_SMOOTHING * self.smoothed_magnitude[k] + (1.0 - TIME_SMOOTHING) * magnitude;
+            let magnitude = if is_silent { 0.0 } else { self.re[k].hypot(self.im[k]) * scale };
+            let smooth_k = if is_silent { 0.55 } else { TIME_SMOOTHING };
+            let mut smoothed = smooth_k * self.smoothed_magnitude[k] + (1.0 - smooth_k) * magnitude;
+            if is_silent && smoothed < 1.0e-6 {
+                smoothed = 0.0;
+            }
             self.smoothed_magnitude[k] = smoothed;
             let db = 20.0 * smoothed.max(1.0e-12).log10();
             self.frame.bins[k] = ((db - MIN_DB) / (MAX_DB - MIN_DB)).clamp(0.0, 1.0);
         }
 
+        let fall_rate = if is_silent { 0.24 } else { BAND_FALL };
         let mut bands = [self.frame.bass, self.frame.mid, self.frame.high];
         for (band, &(low_hz, high_hz)) in bands.iter_mut().zip(&BANDS_HZ) {
-            let raw = average_band(&self.frame.bins, self.sample_rate, low_hz, high_hz);
-            // Gently boost quiet material without hard clipping (web/audio.js).
-            let target = (raw * 1.6).powf(0.85).min(1.0);
-            let alpha = if target > *band { BAND_RISE } else { BAND_FALL };
+            let target = if is_silent {
+                0.0
+            } else {
+                let raw = average_band(&self.frame.bins, self.sample_rate, low_hz, high_hz);
+                // Gently boost quiet material without hard clipping (web/audio.js).
+                (raw * 1.6).powf(0.85).min(1.0)
+            };
+            let alpha = if target > *band { BAND_RISE } else { fall_rate };
             *band += (target - *band) * alpha;
+            if is_silent && *band < 1.5e-3 {
+                *band = 0.0;
+            }
         }
 
         // 16 log-spaced bands from 35 Hz to 14 kHz for multi-column visualisers.
@@ -126,11 +139,18 @@ impl Analyzer {
         for i in 0..16 {
             let lo = MIN_HZ * ratio.powi(i as i32);
             let hi = lo * ratio;
-            let raw = average_band(&self.frame.bins, self.sample_rate, lo, hi);
-            let target = (raw * 1.65).powf(0.85).min(1.0);
+            let target = if is_silent {
+                0.0
+            } else {
+                let raw = average_band(&self.frame.bins, self.sample_rate, lo, hi);
+                (raw * 1.65).powf(0.85).min(1.0)
+            };
             let cur = &mut self.frame.bands[i];
-            let alpha = if target > *cur { BAND_RISE } else { BAND_FALL };
+            let alpha = if target > *cur { BAND_RISE } else { fall_rate };
             *cur += (target - *cur) * alpha;
+            if is_silent && *cur < 1.5e-3 {
+                *cur = 0.0;
+            }
         }
 
         // 64-sample phase-triggered & temporally smoothed waveform slice (~10.7 ms @ 48 kHz)

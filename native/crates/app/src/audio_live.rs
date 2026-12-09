@@ -42,6 +42,7 @@ impl RingBuffer {
         Self { data: vec![0.0; capacity], write_pos: 0, last_push: None }
     }
 
+    #[cfg(target_os = "macos")]
     fn push_slice(&mut self, samples: &[f32]) {
         let len = self.data.len();
         for &s in samples {
@@ -245,11 +246,11 @@ impl LiveAudioSource {
                 let dev = host
                     .default_output_device()
                     .ok_or_else(|| "no Windows speaker/output device found for WASAPI loopback".to_owned())?;
-                return Self::start_cpal_device(dev, true, "System Audio (WASAPI)", ring);
+                Self::start_cpal_device(dev, true, "System Audio (WASAPI)", ring)
             }
             LiveKind::Microphone => {
                 let dev = host.default_input_device().ok_or_else(|| "no microphone / input device found".to_owned())?;
-                return Self::start_cpal_device(dev, false, "Microphone", ring);
+                Self::start_cpal_device(dev, false, "Microphone", ring)
             }
         }
 

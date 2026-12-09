@@ -174,9 +174,9 @@ fn scene_picker(ui: &mut egui::Ui, controls: &mut Controls, diag: &Diagnostics<'
                 }
             });
         ui.horizontal(|ui| {
-            ui.label("Gaia detail:");
-            ui.radio_value(&mut controls.settings.gaia_high_res, true, "High-Res (4K)");
+            ui.label("Gaia style:");
             ui.radio_value(&mut controls.settings.gaia_high_res, false, "PS3 Classic");
+            ui.radio_value(&mut controls.settings.gaia_high_res, true, "High-Res (4K)");
         });
     }
 }

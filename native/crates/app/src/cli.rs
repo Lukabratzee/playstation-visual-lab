@@ -18,6 +18,7 @@ OPTIONS:
   --theme <name>                             Theme colour (original, silver, gold, lightgreen, pink,
                                              green, violet, teal, blue, purple, amber, brown, red)
   --camera <0..8>                            Gaia camera angle (0 = auto cycle, 1..8 = lock angle)
+  --gaia-style <classic|4k>                  Gaia look (classic = PS3 RSX grading, 4k = true-colour 4K)
   --source <live|mic|off|silence|tone|pulse|sweep>
                                              Audio source to analyse (default: live)
   --mode <authentic|enhanced>                Fidelity profile (default: enhanced)
@@ -53,6 +54,7 @@ pub struct Cli {
     pub scene: Option<SceneId>,
     pub theme: Option<ThemeColor>,
     pub camera: Option<u8>,
+    pub gaia_high_res: Option<bool>,
     pub source: SourceChoice,
     pub mode: Option<FidelityMode>,
     pub fullscreen: bool,
@@ -70,6 +72,7 @@ impl Default for Cli {
             scene: None,
             theme: None,
             camera: None,
+            gaia_high_res: None,
             source: SourceChoice::LiveSystem,
             mode: None,
             fullscreen: false,
@@ -111,6 +114,13 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Option<Cli>, Str
                     return Err(format!("--camera expects 0..=8, got `{cam}`"));
                 }
                 cli.camera = Some(cam as u8);
+            }
+            "--gaia-style" => {
+                cli.gaia_high_res = Some(match value("--gaia-style")?.as_str() {
+                    "classic" | "ps3" => false,
+                    "4k" | "high-res" => true,
+                    other => return Err(format!("unknown --gaia-style `{other}` (expected classic or 4k)")),
+                });
             }
             "--source" => {
                 cli.source = match value("--source")?.as_str() {

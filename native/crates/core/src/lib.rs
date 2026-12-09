@@ -50,7 +50,9 @@ pub struct SceneSettings {
     pub retro_pixel_mode: bool,
     /// Gaia camera preset: `0` = Auto-cycle all angles, `1..=8` = lock to specific camera angle.
     pub gaia_camera: u8,
-    /// Gaia detail profile: `true` = High-Res 4K + cellular micro-detail, `false` = softer PS3 RSX classic look.
+    /// Gaia visual style: `true` = true-colour Modern 4K NASA Blue Marble,
+    /// `false` = authentic PS3 Classic RSX shader grading (crisp 4K detail with PS3 warm rose clouds,
+    /// petrol-teal oceans, thin icy-cyan/sunset-horn limb, RSX glint bloom, and twilight storm flashes).
     pub gaia_high_res: bool,
 }
 

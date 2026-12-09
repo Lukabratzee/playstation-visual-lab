@@ -100,6 +100,9 @@ impl State {
         if let Some(cam) = cli.camera {
             settings.gaia_camera = cam;
         }
+        if let Some(high_res) = cli.gaia_high_res {
+            settings.gaia_high_res = high_res;
+        }
         if let Some(mode) = cli.mode {
             settings.fidelity_mode = mode;
         }
@@ -608,6 +611,9 @@ fn main() -> ExitCode {
         }
         if let Some(cam) = cli.camera {
             settings.gaia_camera = cam;
+        }
+        if let Some(high_res) = cli.gaia_high_res {
+            settings.gaia_high_res = high_res;
         }
         if let Some(mode) = cli.mode {
             settings.fidelity_mode = mode;

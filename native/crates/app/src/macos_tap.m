@@ -92,17 +92,9 @@ PsvlMacTap *psvl_macos_tap_start(
             UInt32 size = sizeof(out_dev);
             AudioObjectPropertyAddress addr = make_global_addr(kAudioHardwarePropertyDefaultSystemOutputDevice);
             OSStatus st = AudioObjectGetPropertyData(kAudioObjectSystemObject, &addr, 0, NULL, &size, &out_dev);
-            if (st != noErr || out_dev == kAudioObjectUnknown) {
-                write_err(err_buf, err_cap, @"no default macOS system output device");
-                return NULL;
-            }
-
-            NSString *out_uid = copy_string_prop(out_dev, kAudioDevicePropertyDeviceUID);
-            if (!out_uid || out_uid.length == 0) {
-                write_err(err_buf, err_cap, @"failed to read default output device UID");
-                return NULL;
-            }
-            NSString *out_dev_name = copy_string_prop(out_dev, kAudioObjectPropertyName) ?: @"System Output";
+            NSString *out_dev_name = (st == noErr && out_dev != kAudioObjectUnknown)
+                ? (copy_string_prop(out_dev, kAudioObjectPropertyName) ?: @"Mac System Mix")
+                : @"Mac System Mix";
 
             CATapDescription *desc = [[CATapDescription alloc] initStereoGlobalTapButExcludeProcesses:@[]];
             desc.name = @"PlayStation Visual Lab System Tap";
@@ -140,18 +132,17 @@ PsvlMacTap *psvl_macos_tap_start(
                 return NULL;
             }
 
+            // Pure Tap-Only private Aggregate Device (zero physical SubDeviceList entries):
+            // guarantees no headset/AirPods microphone input stream can ever attach, and keeps
+            // capturing seamlessly even if the user switches between Speakers and Headphones!
             NSString *agg_uid = [[NSUUID UUID] UUIDString];
             NSString *tap_uid = [desc.UUID UUIDString];
             NSDictionary *agg_dict = @{
-                @(kAudioAggregateDeviceNameKey): @"PSVL System Audio Aggregate",
+                @(kAudioAggregateDeviceNameKey): @"PSVL System Audio Tap Aggregate",
                 @(kAudioAggregateDeviceUIDKey): agg_uid,
-                @(kAudioAggregateDeviceMainSubDeviceKey): out_uid,
                 @(kAudioAggregateDeviceIsPrivateKey): @YES,
                 @(kAudioAggregateDeviceIsStackedKey): @NO,
                 @(kAudioAggregateDeviceTapAutoStartKey): @YES,
-                @(kAudioAggregateDeviceSubDeviceListKey): @[
-                    @{ @(kAudioSubDeviceUIDKey): out_uid }
-                ],
                 @(kAudioAggregateDeviceTapListKey): @[
                     @{
                         @(kAudioSubTapDriftCompensationKey): @YES,

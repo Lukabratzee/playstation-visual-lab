@@ -118,6 +118,10 @@ rm -rf "${DIST_DIR}/${APP_NAME}.app"
 cp -R "${APP_DIR}" "${DIST_DIR}/${APP_NAME}.app"
 
 echo "==> Creating drag-to-Applications disk image (${DMG_PATH})..."
+# Detach any previously mounted DMG volume with the same name so Finder never shows a stale build.
+if [ -d "/Volumes/${APP_NAME}" ]; then
+  hdiutil detach "/Volumes/${APP_NAME}" -quiet || hdiutil detach "/Volumes/${APP_NAME}" -force -quiet || true
+fi
 ln -s /Applications "${STAGE_DIR}/Applications"
 rm -f "${DMG_PATH}"
 hdiutil create \

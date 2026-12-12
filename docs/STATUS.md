@@ -1,4 +1,39 @@
-# Project status: 9 November 2026 (session 2: Windows PC, emulators; session 1 below)
+# Project status: 12 December 2026 (v1.0.0 Cross-Platform Release; earlier sessions below)
+
+## v1.0.0 Release (Sessions 3 & 4 — macOS Apple Silicon + Windows 11 RTX PRO 4500)
+
+All 10 PlayStation 3 and PlayStation Portable audio visualisers, console theme colour tables, zero-driver system-audio loopback, zero-API-key "Now Playing" HUD overlays, and standalone macOS `.dmg` & single-file Windows `.exe` builds are complete and verified across both platforms.
+
+### Delivered in v1.0.0
+
+- **Complete 10-Visualiser Catalogue (`native/crates/scenes/`):**
+  - **PS3 (`XMB Music Player`):**
+    1. `ps3/xmb-waves` — Dual 3D silk ribbons + bokeh sparkles using measured PS3 monthly Original colours & time-of-day brightness (`theme.rs`).
+    2. `ps3/canyon` — 155 s procedural demoscene loop matching the 235 s 1080p RPCS3 `acc1` timeline (cobalt ocean valley, silvery snow, pale-sky rushing violet/obsidian shards & star-sparks, emerald aurora ridges, bronze dunes, convex motion-streaked olive hill dome) at locked 60 FPS on Retina.
+    3. `ps3/gaia` — Ray-traced 3D Earth with all **8 RPCS3 orbital camera angles** (`Auto Cycle` + manual `C`/`V` selection) and instant switch between **`PS3 Classic`** (audited against 1:1 pixel crops of lossless 1080p RPCS3 `F12` stills: 3D bump-embossed dusty-rose stratocumulus clouds, pure pitch-black night hemisphere, grazing cloud-peak coral/cyan RSX HDR bloom, `2048x1024` console landmass footprint, ~4 px icy-cyan/sunset-horn limb) and **`High-Res (4K)`** (`4096x2048` NASA Blue Marble + 8K-sourced MODIS clouds + 4.8K NOAA DMSP night city lights).
+  - **PSP (`PSP 6.61 Visual Player`):**
+    4. `psp/wave` — Audio-reactive PSP XMB wave ribbon.
+    5. `psp/dot-spectrum` — 12×14 glowing LED matrix (drops cleanly to zero lit LEDs on silence in `Enhanced` mode; preserves 1-row PSP hardware baseline in `Authentic` mode).
+    6. `psp/nebula` — Hardware-instanced 480-quad additive bokeh particle renderer (<0.1 ms/frame on Retina/4K).
+    7. `psp/oscilloscope` — 5 rising-zero-crossing phase-triggered Catmull-Rom harmonic waveform strands.
+    8. `psp/bars` — Symmetrical centre-baseline block spectrum with ghost peak trails.
+    9. `psp/green-curl` — 3D double-strand glowing bead figure-8 curl matched to lossless PPSSPP Mode 6 AVI.
+    10. `psp/paper-ripple` — Warm handmade parchment with continuous hair-thin calligraphic sepia flourishes matched to lossless PPSSPP Mode 7 AVI.
+  - **Theme Colour Override & Reset:** Selecting any fixed console `Theme Colour` immediately resets ad-hoc `Hue shift` to `0°` and applies across all 10 visualisers; `Original (Date & Time)` preserves stock console palettes; `Reset to Defaults` (`Backspace`) restores factory settings.
+- **Strictly Separated Zero-Driver System Audio vs Microphone (`audio_live.rs`, `macos_tap.m`):**
+  - **macOS 14.2+:** Native Objective-C Core Audio Global Process Tap (`CATapDescription` / `AudioHardwareCreateProcessTap`) wrapped in a pure tap-only private Aggregate Device (zero physical subdevices attached, unmuted digital speaker mixdown, never opens any microphone).
+  - **Windows 10/11:** Default WASAPI output device opened in loopback mode (never falls back to microphone), with a 90 ms idle-callback silence reset.
+  - **Microphone / Line-in:** Isolated behind its own explicit `Live: Microphone / Line-in` option.
+- **Switchable PS3 XMB & PSP 6.61 "Now Playing" Overlays (`overlay.rs`, `now_playing.rs`):**
+  - Cycle `Auto (Match Console)` → `PS3 XMB Overlay` → `PSP 6.61 Overlay` → `Off` via `O` or the sidebar.
+  - Zero-setup, zero-API-key background poller reading track, artist, album, track index, codec, live elapsed/total timeline, and square **album cover art** (rendered on both PS3 XMB and PSP 6.61 HUDs) via native WinRT `GlobalSystemMediaTransportControls` on Windows and non-intrusive `NSWorkspace` JXA on macOS (Apple Music, Spotify, Windows Media Player, VLC, VOX, foobar2000, TIDAL, and web players).
+- **Cross-Platform Verification & Packaging (`tools/`):**
+  - `cargo test --workspace`: **43 passed, 0 failed** on both macOS Apple Silicon (Metal) and Windows 11 (`DESKTOP-VS1DELP`, RTX PRO 4500 Blackwell, Vulkan/DX12).
+  - `cargo clippy --workspace --all-targets -- -D warnings`: **0 warnings** on both platforms.
+  - `tools/package-macos-dmg.sh` → signed `PlayStation Visual Lab.app` + drag-to-Applications `PlayStation-Visual-Lab-v1.0.0-macOS-arm64.dmg`.
+  - `tools/package-windows.ps1` → single-file standalone GUI executable `PlayStation Visual Lab.exe` (`PlayStation-Visual-Lab-v1.0.0-Windows-x64.zip`).
+
+---
 
 ## Session 2 (9 Nov 2026, Windows PC `DESKTOP-VS1DELP`, Claude Code in Claude Desktop)
 

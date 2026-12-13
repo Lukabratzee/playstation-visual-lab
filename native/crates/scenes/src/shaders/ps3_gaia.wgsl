@@ -1,15 +1,17 @@
-// PS3 Gaia ("Planetary Earth") — 3D perspective ray-traced Earth with all 8 RPCS3 camera angles.
+// PS3 Gaia ("Planetary Earth") — 3D perspective ray-traced Earth matched directly to our
+// continuous 330-second RPCS3 timeline capture (`gaia_sheet_p1..p3.png`, `gaia_1080p_t12..t326.png`)
+// and all 11 Session 2 takes (`all_11_gaia_takes.png`).
 //
-// Camera angles matched directly against all 11 RPCS3 Gaia recordings (`all_11_gaia_takes.png`):
-//   0 (Auto): Non-repeating seeded PS3 sequence across all 8 angles (26s each, fading through black)
-//   1: Earthrise Horizon (Row 2 — rising up from the bottom edge of starry space)
-//   2: Pacific Solar Glint Macro (Row 4 — wide centered low-orbit horizon with blazing ocean glint)
-//   3: Solar Eclipse & Orbiting Moon (Row 5 — backlit crescent, drifting Moon, golden-sapphire corona)
-//   4: Twilight Terminator Glide (Rows 7 & 8 — left-limb close-up, dusty-rose clouds into city lights)
-//   5: Upper-Right Crescent (Row 3 — medium-close crescent hanging in upper-right quadrant)
-//   6: Lower-Left Setting Limb (Row 6 — sunlit curved limb nestled in bottom-left corner)
-//   7: Sahara & Mediterranean Overhead (Row 11 — full-width macro looking down over continents & clouds)
-//   8: Distant Blue Marble (Rows 1 & 9 — high-orbit whole Earth floating in upper-right space)
+// Sweeping ~64-second PS3 animation cycles:
+//   0 (Auto): Full non-repeating seeded tour across all 8 PS3 sequences (~64s each, smooth 3s fades)
+//   1: Orbital Phase Eclipse (`p1` 0..58s — full daylight globe -> gibbous -> half -> thin cyan/gold crescent)
+//   2: Blazing Glint Fly-By (`p1` 60s..`p2` 132s — enters from left, zooms full-height with solar glint, exits right)
+//   3: Diamond-Ring Sunrise (`p3` 237..318s & `t290` — white-sapphire Sun rising over copper-gold-white horizon arc)
+//   4: Low-Orbit Cyclone Dawn (`p2` 135s..`p3` 231s & `t195` — close lower-right limb rolling from twilight into sunrise)
+//   5: Earthrise Horizon (`all_11` Row 2 — glowing northern crescent rising from below bottom edge of starry space)
+//   6: Lunar Eclipse & Corona (`all_11` Row 5 — backlit crescent Earth, orbiting Moon & golden-sapphire corona wash)
+//   7: Close Pacific Glint Pass (`all_11` Rows 4 & 11 — low-altitude macro sweep over ocean sun glint & embossed ridges)
+//   8: Twilight Space Approach (`t326` & `all_11` Row 6 — centered half-lit globe with amber cloud glint descending left)
 
 @group(0) @binding(1) var t_day: texture_2d<f32>;
 @group(0) @binding(2) var t_masks: texture_2d<f32>;
@@ -17,7 +19,8 @@
 
 const PI: f32 = 3.14159265359;
 const TAU: f32 = 6.28318530718;
-const SHOT_SECONDS: f32 = 26.0;
+const SHOT_SECONDS: f32 = 64.0;
+const MANUAL_LOOP_SECONDS: f32 = 56.0;
 const NUM_SHOTS: u32 = 8u;
 
 fn rot_x(v: vec3<f32>, a: f32) -> vec3<f32> {
@@ -48,9 +51,6 @@ fn sample_day_rgb(uv: vec2<f32>, high_res: bool) -> vec3<f32> {
     if (high_res) {
         return textureSampleLevel(t_day, s_earth, uv, 0.0).rgb;
     }
-    // 1:1 pixel audit of lossless 1080p RPCS3 captures (`rpcs3_1to1_crop_mexico.png`) shows:
-    // The 3D sphere limb, Rayleigh rim, and specular lighting render natively at full 1080p/window
-    // resolution, while the flash-ROM continent albedo texture has a 2048x1024 bilinear footprint.
     let d = vec2<f32>(1.0 / 4096.0, 1.0 / 2048.0) * 0.85;
     return 0.25 * (
         textureSampleLevel(t_day, s_earth, vec2<f32>(fract(uv.x - d.x), clamp(uv.y - d.y, 0.001, 0.999)), 0.0).rgb +
@@ -64,8 +64,6 @@ fn sample_cloud_density(n: vec3<f32>, cloud_lon: f32, high_res: bool) -> f32 {
     let uv = sphere_uv(n, cloud_lon);
     let lat_scale = max(sqrt(max(1.0 - n.y * n.y, 0.04)), 0.2);
 
-    // Subtle procedural curl micro-warp (~3.5 texels) breaks up any 8x8 JPEG macroblocks in dark
-    // satellite cloud margins while adding crisp organic cyclone filaments at close range!
     let p_base = vec2<f32>(uv.x * 640.0 * lat_scale, uv.y * 320.0);
     let f1 = fbm(p_base);
     let f2 = noise2(p_base * 2.9 + vec2<f32>(f1 * 2.1, -f1 * 1.7));
@@ -76,14 +74,11 @@ fn sample_cloud_density(n: vec3<f32>, cloud_lon: f32, high_res: bool) -> f32 {
     let raw_c = smoothstep(0.05, 0.96, textureSampleLevel(t_masks, s_earth, uv_warped, 0.0).r);
 
     if (!high_res) {
-        // PS3 Classic (`dark-and-long_acc1_still05.png` & `75bpm_pulse_still05.png`):
-        // Fine directional stratocumulus "mackerel-sky" wavelets + cleaner dark-ocean transparency.
         let mackerel = noise2(p_base * vec2<f32>(1.4, 2.8) + vec2<f32>(f1 * 2.6, -f2 * 1.9));
-        let wispy = 0.72 + 0.32 * f1 + 0.24 * mackerel;
-        return clamp(pow(raw_c, 1.18) * wispy, 0.0, 1.0);
+        let wispy = 0.74 + 0.30 * f1 + 0.22 * mackerel;
+        return clamp(pow(raw_c, 1.15) * wispy, 0.0, 1.0);
     }
 
-    // High-Res (4K): full 4096x2048 8K-sourced MODIS cloud map + 3-octave cellular cloud streets.
     let micro = 0.78 + 0.30 * f1 + 0.18 * f2;
     return clamp(pow(raw_c, 1.02) * micro, 0.0, 1.0);
 }
@@ -101,17 +96,19 @@ fn aces_tonemap(x: vec3<f32>) -> vec3<f32> {
     return clamp(aces_raw(max(x, vec3<f32>(0.0))) / aces_raw(vec3<f32>(3.0)), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
+// Visits all 8 PS3 animation sequences in a complete non-repeating tour (`gcd(odd_step, 8) == 1`).
 fn pick_shot(slot: u32, seed: u32) -> u32 {
-    var prev = pcg(seed ^ 0x9E3779B9u) % NUM_SHOTS;
-    if (slot == 0u) {
-        return prev;
-    }
-    let steps = min(slot, 64u);
-    for (var s = 1u; s <= steps; s++) {
-        let step_val = 1u + (pcg(seed ^ (s * 747796405u)) % (NUM_SHOTS - 1u));
-        prev = (prev + step_val) % NUM_SHOTS;
-    }
-    return prev;
+    let tour = slot / NUM_SHOTS;
+    let idx = slot % NUM_SHOTS;
+    let h = pcg(seed ^ (tour * 0x9E3779B9u + 0x505333u));
+    let start = h % NUM_SHOTS;
+    let odd_step = 1u + 2u * ((h >> 5u) & 3u); // {1, 3, 5, 7} are all coprime to 8
+    return (start + idx * odd_step) % NUM_SHOTS;
+}
+
+fn smooth01(x: f32) -> f32 {
+    let c = clamp(x, 0.0, 1.0);
+    return c * c * (3.0 - 2.0 * c);
 }
 
 @fragment
@@ -125,19 +122,21 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let bass = u.audio.x * react;
     let high = u.audio.z * react;
 
-    // `gaia_camera` unpacked from bits 8..15 of `u.flags`: 0 = Auto, 1..=8 = manual locked angle.
+    // `gaia_camera` unpacked from bits 8..15 of `u.flags`: 0 = Auto, 1..=8 = manual sequence.
     let manual_cam = (u.flags >> 8u) & 0xFFu;
     var shot: u32 = 0u;
-    var p: f32 = 0.5;
+    var p: f32 = 0.35;
     var shot_fade: f32 = 1.0;
     var lon_spin_t: f32 = t;
     var shot_rng: f32 = 0.0;
 
     if (manual_cam >= 1u && manual_cam <= NUM_SHOTS) {
         shot = manual_cam - 1u;
-        // Smooth, gentle continuous drift back-and-forth without ever fading to black!
-        p = 0.5 - 0.5 * cos(t * 0.075);
-        shot_fade = 1.0;
+        // Start right at `p = 0.28` (iconic mid-sweep hero view) and play the full continuous
+        // 56-second PS3 orbital sweep, cross-fading smoothly across the `0.97..0.03` loop seam.
+        let raw_loop = fract(0.28 + max(t, 0.0) / MANUAL_LOOP_SECONDS);
+        p = raw_loop;
+        shot_fade = smoothstep(0.0, 0.035, raw_loop) * smoothstep(1.0, 0.965, raw_loop);
         lon_spin_t = t;
     } else {
         let slot = u32(floor(max(t, 0.0) / SHOT_SECONDS));
@@ -145,80 +144,111 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         p = local_t / SHOT_SECONDS;
         shot = pick_shot(slot, u.seed);
         shot_rng = f32(pcg(u.seed ^ (slot * 2654435761u)) & 0xFFFFu) / 65535.0;
-        let fade_in = select(smoothstep(0.0, 2.2, local_t), 1.0, slot == 0u && local_t < 2.2);
-        let fade_out = smoothstep(SHOT_SECONDS, SHOT_SECONDS - 2.2, local_t);
+        let fade_in = select(smoothstep(0.0, 3.0, local_t), smoothstep(0.0, 1.4, local_t), slot == 0u);
+        let fade_out = smoothstep(SHOT_SECONDS, SHOT_SECONDS - 3.0, local_t);
         shot_fade = fade_in * fade_out;
         lon_spin_t = local_t;
     }
 
-    var ro = vec3<f32>(0.0, 0.0, 1.65);
+    let sp = smooth01(p);
+    var ro = vec3<f32>(0.0, 0.0, 2.2);
     var aim_pt = vec3<f32>(0.0, 0.0, 0.0);
     var roll = 0.0;
     var focal = 1.72;
-    var sun_dir = normalize(vec3<f32>(-0.92, -0.25, 0.20));
-    var surf_lon = 0.28 + shot_rng * 0.65 - lon_spin_t * 0.0038;
-    var cloud_lon = 0.14 + shot_rng * 0.65 - lon_spin_t * 0.0052;
-    var show_eclipse_corona = false;
+    var sun_dir = normalize(vec3<f32>(0.3, 0.2, 0.9));
+    var surf_lon = 0.28 + shot_rng * 0.55 - lon_spin_t * 0.0028;
+    var cloud_lon = 0.14 + shot_rng * 0.55 - lon_spin_t * 0.0039;
+    var is_diamond_sunrise = false;
+    var is_lunar_corona = false;
 
     if (shot == 0u) {
-        // Angle 1: Earthrise Horizon (Row 2 of `all_11_gaia_takes.png`)
-        // Glowing northern crescent rising up from the bottom edge of pitch-black space!
-        ro = vec3<f32>(0.02, mix(0.62, 0.28, p), mix(1.92, 1.64, p));
-        aim_pt = vec3<f32>(0.0, mix(0.92, 0.42, p), 0.0);
-        roll = 0.02;
-        sun_dir = normalize(vec3<f32>(0.18, mix(-0.85, -0.45, p), 0.35));
+        // Sequence 1: Orbital Phase Eclipse (`gaia_sheet_p1.png` 0s..58s)
+        // Medium-distant whole Earth in right half of space while the Sun sweeps 160° around
+        // from full daylight Blue Marble -> Gibbous -> Half -> Thin Cyan/Gold Backlit Crescent!
+        surf_lon = 0.72 - lon_spin_t * 0.0026; // Americas & Atlantic cloud swirls (`gaia_1080p_t12.png`)
+        cloud_lon = 0.68 - lon_spin_t * 0.0036;
+        ro = vec3<f32>(mix(-0.62, -1.05, sp), mix(0.02, -0.04, sp), mix(3.85, 3.65, sp));
+        aim_pt = vec3<f32>(mix(-0.88, -1.36, sp), mix(0.02, -0.05, sp), 0.0);
+        roll = 0.04;
+        focal = 1.78;
+        let sun_az = mix(0.18, 2.76, pow(p, 1.08));
+        sun_dir = normalize(vec3<f32>(sin(sun_az), mix(0.10, 0.24, sp), cos(sun_az)));
     } else if (shot == 1u) {
-        // Angle 2: Pacific Solar Glint Macro (Row 4 / `silence_still01.png` — wide centered close-up with blazing lower-center glint!)
-        surf_lon = 0.04 - lon_spin_t * 0.0038; // Open Pacific / Central America right limb (`silence_still01.png`)!
-        ro = vec3<f32>(mix(-0.04, 0.05, p), mix(0.10, 0.18, p), mix(1.36, 1.30, p));
-        aim_pt = vec3<f32>(0.0, mix(0.16, 0.22, p), 0.0);
+        // Sequence 2: Blazing Glint Fly-By (`gaia_sheet_p1.png` 60s -> `p2` 132s & `gaia_1080p_t96.png`)
+        // Enters from off-screen LEFT as half-lit Earth, flies across the full screen while zooming
+        // to full-height solar glint (`t96` over SE Asia & Australia), and exits off the RIGHT edge!
+        surf_lon = 0.34 - lon_spin_t * 0.0030; // Western Pacific / SE Asia / Australia (`gaia_1080p_t96.png`)
+        cloud_lon = 0.30 - lon_spin_t * 0.0042;
+        let bell = sin(p * PI);
+        let cam_z = mix(3.45, 2.08, pow(bell, 0.75));
+        let offset_x = mix(2.25, -2.15, p);
+        ro = vec3<f32>(offset_x * 0.42, mix(0.04, -0.02, p), cam_z);
+        aim_pt = vec3<f32>(offset_x, mix(0.02, -0.03, p), 0.0);
         roll = -0.03;
-        focal = 1.62;
-        sun_dir = normalize(vec3<f32>(mix(-0.22, -0.36, p), -0.34, 0.88));
+        focal = 1.74;
+        let sun_az = mix(1.42, -0.25, smooth01(p * 1.15));
+        sun_dir = normalize(vec3<f32>(sin(sun_az), -0.16, cos(sun_az)));
     } else if (shot == 2u) {
-        // Angle 3: Backlit Solar Eclipse Crescent + Orbiting Moon + Corona (Row 5)
-        ro = vec3<f32>(mix(0.10, -0.08, p), mix(0.04, -0.06, p), mix(4.7, 4.0, p));
-        aim_pt = vec3<f32>(0.08, -0.04, 0.0);
+        // Sequence 3: Diamond-Ring Sunrise (`gaia_sheet_p3.png` 237s..318s & `gaia_1080p_t290.png`)
+        // Wide dark Earth silhouette filling lower screen crowned by a copper-gold-white atmospheric
+        // horizon arc while the crisp white-sapphire Sun orb emerges at 12 o'clock and climbs into space!
+        ro = vec3<f32>(0.0, 0.62, 1.62);
+        aim_pt = vec3<f32>(0.0, 0.84, 0.0);
+        roll = 0.0;
+        focal = 1.68;
+        // Exact horizon tangent from `ro=(0, 0.62, 1.62)` to `R=1.0` sits at `+0.249 rad`; climb from
+        // tucked behind the limb (`0.236`) through diamond-ring emergence into clear space (`0.405`)!
+        let sun_elev = mix(0.236, 0.405, p);
+        sun_dir = normalize(vec3<f32>(0.0, sin(sun_elev), -cos(sun_elev)));
+        is_diamond_sunrise = true;
+    } else if (shot == 3u) {
+        // Sequence 4: Low-Orbit Cyclone Dawn (`gaia_sheet_p2.png` 135s -> `p3` 231s, `t195` & `t242`)
+        // Giant close-up lower-right curved limb rolling steadily from deep dark crescent twilight
+        // into warm dusty-rose cyclone sunrise & silky ocean specular sheen!
+        surf_lon = 0.56 - lon_spin_t * 0.0028;
+        cloud_lon = 0.51 - lon_spin_t * 0.0038;
+        ro = vec3<f32>(mix(-0.26, -0.18, sp), mix(-0.18, -0.10, sp), mix(1.52, 1.44, sp));
+        aim_pt = vec3<f32>(mix(-0.34, -0.24, sp), mix(-0.24, -0.14, sp), 0.0);
+        roll = -0.12;
+        focal = 1.64;
+        let dawn_az = mix(1.62, 0.54, p);
+        sun_dir = normalize(vec3<f32>(sin(dawn_az), -0.28, cos(dawn_az)));
+    } else if (shot == 4u) {
+        // Sequence 5: Earthrise Horizon (`all_11_gaia_takes.png` Row 2)
+        // Glowing cyan-lit northern Earth rising majestically up from below the bottom edge of starry space!
+        surf_lon = 0.16 - lon_spin_t * 0.0030;
+        ro = vec3<f32>(0.02, mix(0.76, 0.20, sp), mix(2.05, 1.54, sp));
+        aim_pt = vec3<f32>(0.0, mix(1.16, 0.32, sp), 0.0);
+        roll = 0.02;
+        focal = 1.70;
+        sun_dir = normalize(vec3<f32>(0.22, mix(-0.78, -0.22, sp), mix(0.42, 0.78, sp)));
+    } else if (shot == 5u) {
+        // Sequence 6: Lunar Eclipse & Corona (`all_11_gaia_takes.png` Row 5)
+        // High-orbit backlit crescent Earth with orbiting Moon & warm golden-sapphire corona wash!
+        ro = vec3<f32>(mix(0.14, -0.12, p), mix(0.06, -0.06, p), mix(4.75, 3.85, sp));
+        aim_pt = vec3<f32>(0.06, -0.04, 0.0);
         roll = 0.04;
         focal = 1.85;
-        sun_dir = normalize(vec3<f32>(mix(0.44, 0.26, p), mix(-0.24, -0.44, p), -0.86));
-        show_eclipse_corona = true;
-    } else if (shot == 3u) {
-        // Angle 4: Grazing Twilight Terminator Glide (`silence_still09.png` & Rows 7-8 — curved left limb, dusk cities & storm flashes!)
-        surf_lon = 0.76 - lon_spin_t * 0.0034; // Americas / Mexico / Gulf twilight (`silence_still09.png`)!
-        ro = vec3<f32>(mix(-0.34, -0.22, p), mix(-0.14, -0.02, p), mix(1.56, 1.46, p));
-        aim_pt = vec3<f32>(mix(0.24, 0.12, p), mix(0.16, 0.06, p), 0.0);
-        roll = -0.10;
-        sun_dir = normalize(vec3<f32>(-0.92, 0.12, 0.10));
-    } else if (shot == 4u) {
-        // Angle 5: Upper-Right Crescent Terminator (Row 3 — medium-close crescent in upper-right corner!)
-        ro = vec3<f32>(mix(-0.42, -0.32, p), mix(-0.36, -0.24, p), mix(2.15, 1.95, p));
-        aim_pt = vec3<f32>(-0.48, -0.32, 0.0);
-        roll = 0.14;
-        focal = 1.72;
-        sun_dir = normalize(vec3<f32>(0.86, -0.32, 0.38));
-    } else if (shot == 5u) {
-        // Angle 6: Lower-Left Setting Limb (Row 6 — sunlit planet nestled in bottom-left quadrant!)
-        ro = vec3<f32>(mix(0.52, 0.62, p), mix(0.42, 0.54, p), mix(2.25, 2.55, p));
-        aim_pt = vec3<f32>(0.68, 0.46, 0.0);
-        roll = -0.12;
-        focal = 1.78;
-        sun_dir = normalize(vec3<f32>(0.68, 0.42, 0.58));
+        sun_dir = normalize(vec3<f32>(mix(0.48, 0.24, p), mix(-0.22, -0.46, p), -0.86));
+        is_lunar_corona = true;
     } else if (shot == 6u) {
-        // Angle 7: Sahara & Mediterranean Overhead Macro (Row 11 — full-width sunlit continent & cloud vista!)
-        surf_lon = 0.52 - lon_spin_t * 0.0034; // Prime meridian / Sahara / Europe centered!
-        ro = vec3<f32>(0.0, mix(0.28, 0.16, p), mix(1.56, 1.50, p));
-        aim_pt = vec3<f32>(0.0, mix(0.32, 0.22, p), 0.0);
-        roll = 0.04;
-        focal = 1.58;
-        sun_dir = normalize(vec3<f32>(-0.22, 0.48, 0.85));
+        // Sequence 7: Close Pacific & Sahara Glint Pass (`all_11_gaia_takes.png` Rows 4 & 11)
+        // Low-altitude orbital glide over embossed mountain ridges, 3D cloud shadows & blazing ocean glint!
+        surf_lon = 0.06 - lon_spin_t * 0.0036;
+        ro = vec3<f32>(mix(-0.22, 0.24, p), mix(0.14, 0.22, sp), mix(1.38, 1.31, sin(p * PI)));
+        aim_pt = vec3<f32>(mix(-0.14, 0.18, p), mix(0.18, 0.26, sp), 0.0);
+        roll = -0.04;
+        focal = 1.60;
+        sun_dir = normalize(vec3<f32>(mix(-0.18, -0.42, p), -0.28, 0.86));
     } else {
-        // Angle 8: High-Orbit Distant Blue Marble (Rows 1 & 9 — whole sunlit marble in upper-right space!)
-        ro = vec3<f32>(mix(-0.62, -0.48, p), mix(-0.38, -0.26, p), mix(4.25, 3.65, p));
-        aim_pt = vec3<f32>(mix(-0.78, -0.62, p), mix(-0.44, -0.34, p), 0.0);
-        roll = 0.08;
-        focal = 1.80;
-        sun_dir = normalize(vec3<f32>(-0.55, 0.34, 0.76));
+        // Sequence 8: Twilight Space Approach (`gaia_1080p_t326.png` & `all_11_gaia_takes.png` Row 6)
+        // Centered medium-orbit half-lit globe with golden-amber specular cloud streak descending toward bottom-left!
+        surf_lon = 0.82 - lon_spin_t * 0.0028;
+        ro = vec3<f32>(mix(0.0, 0.58, sp), mix(0.02, 0.46, sp), mix(3.65, 2.35, sp));
+        aim_pt = vec3<f32>(mix(0.0, 0.72, sp), mix(0.0, 0.52, sp), 0.0);
+        roll = -0.08;
+        focal = 1.78;
+        sun_dir = normalize(vec3<f32>(mix(-0.78, -0.90, sp), mix(0.46, 0.22, sp), mix(0.42, 0.18, sp)));
     }
 
     let fwd = normalize(aim_pt - ro);
@@ -227,43 +257,60 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let up = cross(right, fwd);
     let rd = normalize(fwd * focal + right * ndc.x + up * ndc.y);
 
-    var col = vec3<f32>(0.0008, 0.0012, 0.0020);
-    let star_grid = uv * vec2<f32>(250.0, 140.0);
-    let s_cell = vec2<i32>(floor(star_grid));
-    let s_f = fract(star_grid);
-    let s_r = rand2(s_cell, 71u);
-    if (s_r > 0.990) {
-        let s_pos = vec2<f32>(0.2 + 0.6 * rand2(s_cell, 72u), 0.2 + 0.6 * rand2(s_cell, 73u));
-        let sd = length(s_f - s_pos);
-        let mag = 0.22 + 0.78 * rand2(s_cell, 74u);
-        col += vec3<f32>(0.86, 0.91, 1.0) * exp(-sd * sd * 250.0) * mag * 0.52;
-    }
-
-    if (show_eclipse_corona) {
-        let flare_uv = vec2<f32>(0.88, mix(0.08, -0.02, p));
-        let fd = length((uv - flare_uv) * vec2<f32>(aspect, 1.0));
-        col += vec3<f32>(0.32, 0.52, 0.95) * exp(-fd * fd * 14.0) * 0.85;
-        col += vec3<f32>(0.95, 0.62, 0.18) * exp(-fd * fd * 4.2) * 0.42;
-
-        let moon_pos = vec3<f32>(mix(0.62, 0.82, p), mix(-0.04, -0.46, p), -0.35);
-        let moon_hit = intersect_sphere(ro - moon_pos, rd, 0.036);
-        if (moon_hit.x > 0.0) {
-            let mn = normalize((ro - moon_pos) + rd * moon_hit.x);
-            let m_lit = smoothstep(-0.2, 0.6, dot(mn, -sun_dir));
-            col = vec3<f32>(1.0, 0.96, 0.88) * (0.25 + 1.85 * m_lit);
-        } else {
-            let t_m = max(-dot(ro - moon_pos, rd), 0.0);
-            let md = length((ro - moon_pos) + rd * t_m);
-            col += vec3<f32>(1.0, 0.92, 0.78) * exp(-max(md - 0.036, 0.0) * 85.0) * 0.55;
-        }
-    }
-
     let high_res = (u.flags & 4u) != 0u;
-    // 1:1 pixel audit (`rpcs3_1to1_crop_clouds.png`): PS3 outer atmospheric shell is razor-tight (~4 px at 1080p = 1.011R).
-    let atmo_radius = select(1.0115, 1.024, high_res);
+    let atmo_radius = select(1.0155, 1.024, high_res);
     let tilt = 0.28;
     let hit = intersect_sphere(ro, rd, 1.0);
     let atmo_hit = intersect_sphere(ro, rd, atmo_radius);
+
+    var col = vec3<f32>(0.0005, 0.0008, 0.0014);
+
+    // Pinpoint background starfield (occluded naturally whenever `hit.x > 0.0`!).
+    if (hit.x <= 0.0) {
+        let star_grid = uv * vec2<f32>(260.0, 146.0);
+        let s_cell = vec2<i32>(floor(star_grid));
+        let s_f = fract(star_grid);
+        let s_r = rand2(s_cell, 71u);
+        if (s_r > 0.9905) {
+            let s_pos = vec2<f32>(0.2 + 0.6 * rand2(s_cell, 72u), 0.2 + 0.6 * rand2(s_cell, 73u));
+            let sd = length(s_f - s_pos);
+            let mag = 0.20 + 0.80 * rand2(s_cell, 74u);
+            let tint_s = mix(vec3<f32>(1.0, 0.84, 0.68), vec3<f32>(0.84, 0.91, 1.0), rand2(s_cell, 75u));
+            col += tint_s * exp(-sd * sd * 270.0) * mag * 0.46;
+        }
+    }
+
+    // Sequence 3 (`gaia_1080p_t290.png`): True 3D Sun orb + tight sapphire-cobalt corona occluded by Earth!
+    if (is_diamond_sunrise && hit.x <= 0.0) {
+        let cos_sun = dot(rd, sun_dir);
+        let sun_ang = acos(clamp(cos_sun, -1.0, 1.0));
+        let sun_r = 0.0175;
+        let sun_disc = smoothstep(sun_r * 1.06, sun_r * 0.86, sun_ang);
+        let sun_blue_halo = exp(-max(sun_ang - sun_r * 0.75, 0.0) * 145.0);
+        let sun_soft_corona = exp(-sun_ang * 32.0);
+        col += vec3<f32>(0.22, 0.50, 1.00) * (sun_blue_halo * 1.85 + sun_soft_corona * 0.20);
+        col += vec3<f32>(1.0, 1.0, 1.0) * sun_disc * 4.5;
+    }
+
+    // Sequence 6 (`all_11_gaia_takes.png` Row 5): Orbiting Moon + lower-right golden-sapphire corona wash!
+    if (is_lunar_corona && hit.x <= 0.0) {
+        let flare_uv = vec2<f32>(0.88, mix(0.10, -0.02, p));
+        let fd = length((uv - flare_uv) * vec2<f32>(aspect, 1.0));
+        col += vec3<f32>(0.28, 0.50, 0.96) * exp(-fd * fd * 14.0) * 0.85;
+        col += vec3<f32>(0.96, 0.62, 0.16) * exp(-fd * fd * 4.0) * 0.44;
+
+        let moon_pos = vec3<f32>(mix(0.58, 0.84, p), mix(0.00, -0.44, p), -0.35);
+        let moon_hit = intersect_sphere(ro - moon_pos, rd, 0.032);
+        if (moon_hit.x > 0.0) {
+            let mn = normalize((ro - moon_pos) + rd * moon_hit.x);
+            let m_lit = smoothstep(-0.2, 0.6, dot(mn, -sun_dir));
+            col = vec3<f32>(1.0, 0.96, 0.88) * (0.28 + 2.1 * m_lit);
+        } else {
+            let t_m = max(-dot(ro - moon_pos, rd), 0.0);
+            let md = length((ro - moon_pos) + rd * t_m);
+            col += vec3<f32>(1.0, 0.92, 0.78) * exp(-max(md - 0.032, 0.0) * 95.0) * 0.55;
+        }
+    }
 
     if (hit.x > 0.0) {
         let pos = ro + rd * hit.x;
@@ -280,35 +327,36 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         let city_mask = masks.b;
 
         let sun_geo = rot_x(sun_dir, tilt);
-        // Strong embossed tangent-space mountain relief (`rpcs3_1to1_crop_mexico.png` Sierra Madre ridges)!
         var topo_bump = 1.0;
         if (water_mask < 0.5) {
-            let bump_step = select(0.0016, 0.0010, high_res);
+            let bump_step = select(0.0015, 0.0010, high_res);
             let uv_sun = sphere_uv(normalize(n_geo + sun_geo * bump_step), surf_lon);
             let l0 = dot(day_tex, vec3<f32>(0.333));
             let l1 = dot(sample_day_rgb(uv_sun, high_res), vec3<f32>(0.333));
-            let bump_strength = select(2.65, 2.05, high_res);
+            let bump_strength = select(2.55, 2.05, high_res);
             topo_bump = clamp(1.0 + (l0 - l1) * bump_strength, 0.62, 1.45);
         }
 
+        // Sun-elevation factor (`gaia_1080p_t96.png` vs `gaia_1080p_t195.png`):
+        // High sun (`ndl > 0.42`) renders rich cobalt-cerulean oceans & pure crisp white clouds;
+        // grazing sun (`ndl < 0.36`) shifts smoothly into PS3's signature warm dusty-rose twilight!
+        let noon_mix = smoothstep(0.05, 0.48, ndl);
         let luma_day = dot(day_tex, vec3<f32>(0.299, 0.587, 0.114));
         var land_col = vec3<f32>(0.0);
         var ocean_col = vec3<f32>(0.0);
         if (!high_res) {
-            // PS3 Classic RSX Grading (`75bpm_pulse_still05.png`, `rpcs3_1to1_crop_mexico.png`):
-            // Dusty bronze-taupe / muted olive continents + deep dark petrol-teal / slate ocean.
-            land_col = mix(vec3<f32>(luma_day), day_tex, 0.32) * vec3<f32>(0.78, 0.62, 0.56) * 0.68 * topo_bump;
-            ocean_col = mix(
-                vec3<f32>(0.003, 0.018, 0.036),
-                vec3<f32>(0.018, 0.095, 0.142),
-                clamp(day_tex.b * 1.45, 0.0, 1.0),
-            );
+            let land_twilight = mix(vec3<f32>(luma_day), day_tex, 0.36) * vec3<f32>(0.78, 0.63, 0.57) * 0.70;
+            let land_noon = mix(vec3<f32>(luma_day), day_tex, 0.62) * vec3<f32>(0.84, 0.78, 0.68) * 0.78;
+            land_col = mix(land_twilight, land_noon, noon_mix) * topo_bump;
+
+            let ocean_twilight = mix(vec3<f32>(0.003, 0.020, 0.042), vec3<f32>(0.020, 0.105, 0.165), clamp(day_tex.b * 1.45, 0.0, 1.0));
+            let ocean_noon = mix(vec3<f32>(0.008, 0.058, 0.142), vec3<f32>(0.036, 0.215, 0.365), clamp(day_tex.b * 1.55, 0.0, 1.0));
+            ocean_col = mix(ocean_twilight, ocean_noon, noon_mix);
         } else {
-            // High-Res (4K) True-Colour NASA Blue Marble: vibrant natural emerald/ochre land & deep sapphire ocean.
             land_col = mix(vec3<f32>(luma_day), day_tex, 0.85) * vec3<f32>(0.92, 0.90, 0.86) * 0.84 * topo_bump;
             ocean_col = mix(
-                vec3<f32>(0.004, 0.026, 0.072),
-                vec3<f32>(0.020, 0.105, 0.220),
+                vec3<f32>(0.004, 0.028, 0.080),
+                vec3<f32>(0.024, 0.125, 0.255),
                 clamp(day_tex.b * 1.55, 0.0, 1.0),
             );
         }
@@ -316,103 +364,121 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
 
         let shadow_n = normalize(n_geo + sun_geo * 0.0085);
         let cloud_shadow = sample_cloud_density(shadow_n, cloud_lon, high_res);
-        let shadow_factor = 1.0 - cloud_shadow * 0.82;
+        let shadow_factor = 1.0 - cloud_shadow * 0.80;
 
         let cloud_hit = intersect_sphere(ro, rd, 1.0035);
         let n_cloud_w = normalize(ro + rd * max(cloud_hit.x, hit.x));
         let n_cloud_geo = rot_x(n_cloud_w, tilt);
         let clouds = sample_cloud_density(n_cloud_geo, cloud_lon, high_res);
-        // 1:1 pixel audit (`rpcs3_1to1_crop_clouds.png`): PS3 lights clouds with strong 3D bump-normal embossing
-        // so every stratocumulus cloudlet has a warm rose sunlit crest and a dark slate-blue shadowed flank!
+
         let cloud_step = select(0.0019, 0.0022, high_res);
         let cloud_sun_ahead = sample_cloud_density(normalize(n_cloud_geo + sun_geo * cloud_step), cloud_lon, high_res);
         let cloud_sun_behind = sample_cloud_density(normalize(n_cloud_geo - sun_geo * cloud_step), cloud_lon, high_res);
         let cloud_slope = cloud_sun_behind - cloud_sun_ahead;
-        let emboss_gain = select(2.35, 1.35, high_res);
-        let cloud_relief = clamp(1.0 + cloud_slope * emboss_gain, 0.32, 1.48);
+        let emboss_gain = select(mix(2.35, 1.45, noon_mix), 1.35, high_res);
+        let cloud_relief = clamp(1.0 + cloud_slope * emboss_gain, 0.34, 1.46);
 
         let day_lit = smoothstep(-0.08, 0.48, ndl);
-        let twilight = exp(-pow((ndl - 0.04) * 4.2, 2.0));
+        let twilight = exp(-pow((ndl - 0.05) * 3.8, 2.0));
 
         let half_v = normalize(sun_dir + view_dir);
         let ndh = max(dot(n_world, half_v), 0.0);
         let vdh = max(dot(view_dir, half_v), 0.0);
-        let fresnel_water = 0.08 + 0.92 * pow(1.0 - vdh, 3.6);
-        let swell = 0.55 + 0.90 * smoothstep(0.32, 0.72, fbm(uv_surf * vec2<f32>(150.0, 75.0) + vec2<f32>(t * 0.03, 0.0)));
-        let spec_core = pow(ndh, select(90.0, 120.0, high_res)) * select(24.0, 14.0, high_res) * swell;
-        // 1:1 pixel audit (`rpcs3_1to1_crop_mexico.png`): broad, silky warm rose-mauve grazing ocean sheen on PS3!
-        let spec_sheen = pow(ndh, select(14.0, 30.0, high_res)) * select(1.45, 0.70, high_res) * mix(0.65, 1.0, swell);
+        let fresnel_water = 0.12 + 0.88 * pow(1.0 - vdh, 3.2);
+        let swell = 0.58 + 0.85 * smoothstep(0.30, 0.72, fbm(uv_surf * vec2<f32>(150.0, 75.0) + vec2<f32>(t * 0.03, 0.0)));
+        let spec_core = pow(ndh, select(85.0, 120.0, high_res)) * select(22.0, 14.0, high_res) * swell;
+        let spec_sheen = pow(ndh, select(13.0, 28.0, high_res)) * select(1.55, 0.75, high_res) * mix(0.65, 1.0, swell);
         let sun_glint = (spec_core + spec_sheen)
             * fresnel_water
             * water_mask
             * shadow_factor
-            * (1.0 - clouds * 0.88)
+            * (1.0 - clouds * 0.82)
             * smoothstep(-0.04, 0.22, ndl);
 
-        var planet = albedo * (0.0004 + day_lit * shadow_factor * 1.32);
-        let glint_tint = select(vec3<f32>(0.96, 0.74, 0.80), vec3<f32>(1.0, 0.95, 0.90), high_res);
+        var planet = albedo * (0.0002 + day_lit * shadow_factor * 1.34);
+        // Warm peachy-rose outer glint blooming to incandescent white core (`gaia_1080p_t96.png` & `t242.png`)!
+        let glint_tint = select(vec3<f32>(1.0, 0.78, 0.80), vec3<f32>(1.0, 0.95, 0.90), high_res);
         planet += glint_tint * sun_glint * (1.0 + bass * 0.35);
 
         let cloud_day = smoothstep(-0.10, 0.50, ndl) * cloud_relief;
         var cloud_tint = vec3<f32>(1.0);
         if (!high_res) {
-            // PS3 Classic signature warm pinkish-ivory / dusty-rose clouds (`rpcs3_1to1_crop_clouds.png`)!
-            cloud_tint = mix(vec3<f32>(0.88, 0.78, 0.83), vec3<f32>(0.78, 0.54, 0.62), twilight * 0.88);
+            // Pure white clouds under high sun (`t96`), warming to signature dusty-rose near terminator (`t195`)!
+            let noon_cloud = vec3<f32>(0.95, 0.97, 1.00);
+            let dusk_cloud = vec3<f32>(0.82, 0.58, 0.65);
+            cloud_tint = mix(mix(vec3<f32>(0.90, 0.82, 0.86), noon_cloud, noon_mix), dusk_cloud, twilight * 0.85);
         } else {
-            // High-Res (4K) crisp pure-white clouds warming to golden-coral at sunset.
             cloud_tint = mix(vec3<f32>(0.96, 0.98, 1.00), vec3<f32>(0.98, 0.76, 0.66), twilight * 0.82);
         }
 
-        let forward_bloom = pow(ndh, 24.0) * fresnel_water * smoothstep(-0.02, 0.24, ndl) * pow(clouds, 0.75) * 11.5;
-        let classic_cyan_edge = select(
-            pow(ndh, 48.0) * smoothstep(0.20, 0.55, clouds) * smoothstep(0.92, 0.45, clouds) * 6.5,
-            0.0,
+        // Specular sun reflection blooming warmly across overlying clouds (`t96` & `t326` golden-peach streak)!
+        let cloud_spec = pow(ndh, 32.0) * (0.35 + 0.65 * fresnel_water) * smoothstep(-0.02, 0.28, ndl) * pow(clouds, 0.75) * 9.5;
+        let cloud_spec_tint = select(
+            mix(vec3<f32>(1.0, 0.72, 0.56), vec3<f32>(1.0, 0.88, 0.86), noon_mix),
+            vec3<f32>(1.0, 0.94, 0.88),
             high_res,
         );
-        let cloud_col = cloud_tint * cloud_day * select(1.16, 1.26, high_res)
-            + glint_tint * forward_bloom
-            + vec3<f32>(0.22, 0.94, 1.0) * classic_cyan_edge;
+        let cloud_col = cloud_tint * cloud_day * select(1.18, 1.26, high_res) + cloud_spec_tint * cloud_spec;
         planet = mix(planet, cloud_col, clouds * 0.96);
 
         if (!high_res) {
-            // 1:1 pixel audit (`rpcs3_1to1_crop_mexico.png` & `silence_still09.png`):
-            // Real PS3 Gaia has NO night-side city lights (night hemisphere is pure pitch black!).
-            // Instead, dense cloud tops & mountain peaks in the grazing sunset/glint zone trigger
-            // Sony's RSX HDR threshold bloom: scorching coral-white core + soft cyan-teal outer spill!
-            let grazing_zone = smoothstep(-0.04, 0.12, ndl) * smoothstep(0.46, 0.14, ndl) * (0.45 + 0.55 * fresnel_water);
+            // RSX HDR grazing sunset/glint cloud-crest bloom (`t326` & `silence_still09.png`).
+            let grazing_zone = smoothstep(-0.04, 0.14, ndl) * smoothstep(0.48, 0.14, ndl) * (0.40 + 0.60 * fresnel_water);
             let peak_trigger = smoothstep(0.56, 0.84, clouds * cloud_relief) * grazing_zone;
-            let mountain_peak = (1.0 - water_mask) * smoothstep(1.18, 1.42, topo_bump) * grazing_zone * 0.65;
+            let mountain_peak = (1.0 - water_mask) * smoothstep(1.18, 1.42, topo_bump) * grazing_zone * 0.60;
             let rsx_hdr = peak_trigger + mountain_peak;
-            planet += vec3<f32>(1.0, 0.62, 0.58) * pow(rsx_hdr, 1.6) * 4.2;
-            planet += vec3<f32>(0.22, 0.88, 0.96) * smoothstep(0.12, 0.65, rsx_hdr) * 0.55;
-        } else {
-            // High-Res (4K) Modern Edition: NOAA DMSP golden night-side city lights across dark continents!
+            planet += vec3<f32>(1.0, 0.66, 0.56) * pow(rsx_hdr, 1.6) * 3.8;
+
+            // Soft sparse warm-amber night-side city bokeh clusters observed in `look_07_z2.png`
+            // (suppressed during backlit silhouette Sequence 3 so the dark Earth disc stays pure black!).
+            if (!is_diamond_sunrise && !is_lunar_corona) {
+                let night_mask = smoothstep(-0.04, -0.22, ndl) * (1.0 - water_mask * 0.95);
+                let soft_city = pow(city_mask, 2.4) * 0.62;
+                planet += vec3<f32>(1.0, 0.56, 0.20) * soft_city * night_mask * (1.0 - clouds * 0.55);
+            }
+        } else if (!is_diamond_sunrise) {
             let night_mask = smoothstep(0.06, -0.14, ndl) * (1.0 - water_mask * 0.92);
             let city_glow = pow(city_mask, 1.70) * 1.65;
             let city_pin = pow(city_mask, 4.4) * 2.8;
             let cities = vec3<f32>(1.0, 0.56, 0.28) * city_glow + vec3<f32>(0.80, 0.98, 1.0) * city_pin;
-            let city_vis = select(1.0, 0.25, show_eclipse_corona);
+            let city_vis = select(1.0, 0.25, is_lunar_corona);
             planet += cities * night_mask * (1.0 - clouds * 0.40) * city_vis * (1.0 + bass * 0.4);
         }
 
         let limb = 1.0 - ndv;
-        let sun_limb = smoothstep(-0.28, 0.34, ndl);
-        let horn_sunset = exp(-pow((ndl + 0.05) * 7.5, 2.0)) * pow(limb, 5.0);
-        let eclipse_warm = select(0.0, smoothstep(0.55, 0.0, p), show_eclipse_corona);
-        let base_rim_col = select(vec3<f32>(0.22, 0.88, 1.0), vec3<f32>(0.12, 0.78, 1.0), high_res);
-        let rim_tint = mix(base_rim_col, vec3<f32>(1.0, 0.48, 0.24), clamp(eclipse_warm * 0.75 + horn_sunset * 0.85, 0.0, 1.0));
+        if (is_diamond_sunrise) {
+            // Backlit Diamond-Ring Sunrise inner limb edge (`gaia_1080p_t290.png`):
+            // Pure pitch-black Earth disc rising abruptly at the very rim (`limb > 0.88`) into
+            // burnt copper-orange -> golden-amber -> blazing white crest beneath the Sun!
+            let fwd_align = max(dot(rd, sun_dir), 0.0);
+            let crest = pow(fwd_align, 28.0);
+            let rim_band = pow(limb, 16.0);
+            let inner_copper = vec3<f32>(0.95, 0.36, 0.07) * pow(limb, 10.0) * 1.4;
+            let outer_white = mix(vec3<f32>(1.0, 0.68, 0.26), vec3<f32>(1.0, 1.0, 0.98), clamp(crest * (0.45 + 0.95 * p), 0.0, 1.0));
+            planet = inner_copper + outer_white * rim_band * (1.8 + 2.4 * crest);
+        } else {
+            let sun_limb = smoothstep(-0.26, 0.34, ndl);
+            let horn_sunset = exp(-pow((ndl + 0.06) * 7.0, 2.0)) * pow(limb, 4.5);
+            let eclipse_warm = select(0.0, smoothstep(0.55, 0.0, p), is_lunar_corona);
+            let base_rim_col = select(vec3<f32>(0.18, 0.86, 1.0), vec3<f32>(0.12, 0.78, 1.0), high_res);
+            let rim_tint = mix(base_rim_col, vec3<f32>(1.0, 0.48, 0.20), clamp(eclipse_warm * 0.75 + horn_sunset * 0.88, 0.0, 1.0));
 
-        // 1:1 pixel audit (`rpcs3_1to1_crop_clouds.png`): smooth slate-cyan Rayleigh inner haze
-        // transitioning cleanly into a razor-tight 2-px icy-white limb!
-        let glint_boost = select(1.0 + 1.35 * pow(max(dot(view_dir, -sun_dir), 0.0), 2.0) + 0.75 * pow(ndh, 8.0), 1.0, high_res);
-        let aerial = pow(limb, select(1.85, 2.4, high_res)) * select(0.42, 0.34, high_res) * smoothstep(-0.12, 0.38, ndl);
-        let rim_cyan = pow(limb, select(8.5, 6.2, high_res)) * select(1.75, 1.85, high_res) * sun_limb * glint_boost;
-        let rim_white = pow(limb, select(24.0, 16.0, high_res)) * select(2.9, 2.4, high_res) * sun_limb * glint_boost;
+            // Broad cerulean Rayleigh scattering on sunlit hemisphere (`gaia_1080p_t96.png`)!
+            let aerial_strength = select(mix(0.36, 0.56, noon_mix), 0.38, high_res);
+            let aerial = pow(limb, select(2.0, 2.3, high_res)) * aerial_strength * smoothstep(-0.10, 0.36, ndl);
+            let aerial_col = select(
+                mix(vec3<f32>(0.12, 0.40, 0.56), vec3<f32>(0.12, 0.58, 0.86), noon_mix),
+                vec3<f32>(0.08, 0.40, 0.72),
+                high_res,
+            );
+            let glint_boost = select(1.0 + 0.85 * pow(ndh, 6.0), 1.0, high_res);
+            let rim_cyan = pow(limb, select(7.5, 6.2, high_res)) * select(1.85, 1.85, high_res) * sun_limb * glint_boost;
+            let rim_white = pow(limb, select(20.0, 16.0, high_res)) * select(2.85, 2.4, high_res) * sun_limb * glint_boost;
 
-        let aerial_col = select(vec3<f32>(0.12, 0.40, 0.56), vec3<f32>(0.07, 0.36, 0.66), high_res);
-        planet = mix(planet, aerial_col, aerial);
-        planet += rim_tint * rim_cyan * (1.0 + high * 0.25);
-        planet += mix(vec3<f32>(0.92, 0.99, 1.0), vec3<f32>(1.0, 0.72, 0.48), clamp(eclipse_warm * 0.6 + horn_sunset, 0.0, 1.0)) * rim_white;
+            planet = mix(planet, aerial_col, aerial);
+            planet += rim_tint * rim_cyan * (1.0 + high * 0.25);
+            planet += mix(vec3<f32>(0.92, 0.99, 1.0), vec3<f32>(1.0, 0.72, 0.46), clamp(eclipse_warm * 0.6 + horn_sunset, 0.0, 1.0)) * rim_white;
+        }
 
         col = planet;
     } else if (atmo_hit.x > 0.0 || atmo_hit.y > 0.0) {
@@ -420,22 +486,35 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         let p_closest = ro + rd * t_closest;
         let shell_w = atmo_radius - 1.0;
         let alt = max(length(p_closest) - 1.0, 0.0) / shell_w;
-        let n_limb = normalize(p_closest);
-        let ndl_limb = dot(n_limb, sun_dir);
-        let sun_limb = smoothstep(-0.28, 0.34, ndl_limb);
-        let horn_sunset = exp(-pow((ndl_limb + 0.05) * 7.5, 2.0));
-        let eclipse_warm = select(0.0, smoothstep(0.55, 0.0, p), show_eclipse_corona);
-        let outer_tint = mix(
-            vec3<f32>(0.08, 0.86, 1.0),
-            vec3<f32>(1.0, 0.44, 0.20),
-            clamp(eclipse_warm * 0.75 + horn_sunset * 0.90, 0.0, 1.0),
-        );
 
-        let inner = exp(-alt * 10.5) * select(2.3, 2.0, high_res);
-        let outer = exp(-alt * 4.0) * select(0.45, 0.48, high_res);
-        col += (mix(vec3<f32>(0.88, 0.99, 1.0), vec3<f32>(1.0, 0.68, 0.42), horn_sunset * 0.85) * inner + outer_tint * outer)
-            * sun_limb
-            * (1.0 + bass * 0.25);
+        if (is_diamond_sunrise) {
+            // Layered Copper -> Amber-Gold -> Pure-White Sunrise Atmospheric Arc (`gaia_1080p_t290.png`)!
+            let fwd_align = max(dot(rd, sun_dir), 0.0);
+            let crest = pow(fwd_align, 26.0);
+            let wide_arc = pow(fwd_align, 4.5);
+            let band = exp(-alt * 5.8) * (0.65 + 1.85 * wide_arc);
+            let core_band = exp(-alt * 11.5) * (1.2 + 3.4 * crest * (0.45 + 0.90 * p));
+            let arc_col = mix(vec3<f32>(0.96, 0.38, 0.08), vec3<f32>(1.0, 0.76, 0.32), clamp(wide_arc * 1.2, 0.0, 1.0));
+            let white_crest = mix(arc_col, vec3<f32>(1.0, 1.0, 0.98), clamp(crest * (0.40 + 1.05 * p), 0.0, 1.0));
+            col += arc_col * band + white_crest * core_band;
+        } else {
+            let n_limb = normalize(p_closest);
+            let ndl_limb = dot(n_limb, sun_dir);
+            let sun_limb = smoothstep(-0.28, 0.34, ndl_limb);
+            let horn_sunset = exp(-pow((ndl_limb + 0.05) * 7.5, 2.0));
+            let eclipse_warm = select(0.0, smoothstep(0.55, 0.0, p), is_lunar_corona);
+            let outer_tint = mix(
+                vec3<f32>(0.10, 0.86, 1.0),
+                vec3<f32>(1.0, 0.44, 0.18),
+                clamp(eclipse_warm * 0.75 + horn_sunset * 0.90, 0.0, 1.0),
+            );
+
+            let inner = exp(-alt * 9.5) * select(2.35, 2.0, high_res);
+            let outer = exp(-alt * 3.8) * select(0.52, 0.48, high_res);
+            col += (mix(vec3<f32>(0.90, 0.99, 1.0), vec3<f32>(1.0, 0.68, 0.42), horn_sunset * 0.85) * inner + outer_tint * outer)
+                * sun_limb
+                * (1.0 + bass * 0.25);
+        }
     }
 
     col *= (0.62 + u.intensity * 0.62) * shot_fade;

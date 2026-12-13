@@ -75,6 +75,11 @@ pub fn load() -> SavedConfig {
             "retro_pixel_mode" => {
                 cfg.settings.retro_pixel_mode = v == "true";
             }
+            "psp_lcd_ghosting" => {
+                if let Ok(val) = v.parse::<f32>() {
+                    cfg.settings.psp_lcd_ghosting = val.clamp(0.0, 1.0);
+                }
+            }
             "gaia_camera" => {
                 if let Ok(val) = v.parse::<u8>() {
                     cfg.settings.gaia_camera = val.min(8);
@@ -107,7 +112,7 @@ pub fn save(scene: SceneId, settings: &SceneSettings) {
         FidelityMode::Enhanced => "enhanced",
     };
     let body = format!(
-        "scene={}\ntheme={:?}\nmode={}\nsensitivity={:.3}\nreactivity={:.3}\nintensity={:.3}\nretro_pixel_mode={}\ngaia_camera={}\ngaia_high_res={}\noverlay_style={}\noverlay_only_when_playing={}\n",
+        "scene={}\ntheme={:?}\nmode={}\nsensitivity={:.3}\nreactivity={:.3}\nintensity={:.3}\nretro_pixel_mode={}\npsp_lcd_ghosting={:.3}\ngaia_camera={}\ngaia_high_res={}\noverlay_style={}\noverlay_only_when_playing={}\n",
         scene.info().id,
         settings.theme,
         mode,
@@ -115,6 +120,7 @@ pub fn save(scene: SceneId, settings: &SceneSettings) {
         settings.reactivity,
         settings.intensity,
         settings.retro_pixel_mode,
+        settings.psp_lcd_ghosting,
         settings.gaia_camera,
         settings.gaia_high_res,
         settings.overlay_style.slug(),

@@ -96,7 +96,7 @@ fn vs_sprite(
     let center_xy = emitter_offset(t) + pos3.xy / z_cam;
 
     // Sprite radius in screen-height units (scaled by 1.35 so soft ring tail never clips at quad edge).
-    let radius = (0.017 + age * 0.034 + energy * 0.012) / max(z_cam * 0.85, 0.45);
+    let radius = (0.021 + age * 0.042 + energy * 0.014) / max(z_cam * 0.85, 0.45);
     let quad_ext = radius * 1.35;
 
     // Convert aspect-space `center_xy` (where y is -0.5..+0.5 bottom-to-top) to WGSL NDC (-1..+1).
@@ -123,8 +123,8 @@ fn fs_sprite(in: SpriteOut) -> @location(0) vec4<f32> {
     if (norm_d > 1.34) {
         return vec4<f32>(0.0);
     }
-    // Signature PSP Mode 3 hollow bokeh-ring profile (`○` soft rim + translucent disc fill).
-    let disc = smoothstep(1.10, 0.62, norm_d) * 0.34;
-    let rim = exp(-pow((norm_d - 0.82) / 0.21, 2.0)) * 0.76;
+    // Signature PSP Mode 3 soft overlapping bokeh cloud-ring profile (`m3_nebula_strip.png`).
+    let disc = smoothstep(1.18, 0.38, norm_d) * 0.38;
+    let rim = exp(-pow((norm_d - 0.80) / 0.24, 2.0)) * 0.72;
     return vec4<f32>(in.color * (disc + rim), 1.0);
 }

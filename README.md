@@ -1,4 +1,4 @@
-# PlayStation Visual Lab — v1.0.0
+# PlayStation Visual Lab — v1.1.0
 
 A standalone, cross-platform (**macOS Metal** + **Windows Vulkan / DX12**) native Rust + `wgpu` + WGSL + `egui` + `cpal` audio visualiser celebrating the **PlayStation 3 XMB** and **PlayStation Portable (6.61 Visual Player)** music visualisers — complete with console theme colours, date & time-of-day brightness, and live zero-setup **PS3 XMB** & **PSP 6.61** "Now Playing" overlays.
 
@@ -11,16 +11,17 @@ A standalone, cross-platform (**macOS Metal** + **Windows Vulkan / DX12**) nativ
 ### PlayStation 3 (`XMB Music Player`)
 1. **PS3 · XMB Waves (`ps3/xmb-waves`)** — Dual translucent 3D silk ribbons + bokeh sparkles with authentic PS3 Original monthly palette & time-of-day brightness curve.
 2. **PS3 · Canyon (`ps3/canyon`)** — 155-second multi-chapter procedural demoscene loop (cobalt ocean valley, silvery snow, pale-sky rushing violet shards & star-sparks, emerald aurora ridges, bronze dunes, and motion-streaked olive hill dome).
-3. **PS3 · Gaia (`ps3/gaia`)** — 3D ray-traced Earth with all **8 RPCS3 orbital camera angles** (`Auto Cycle` + manual `C`/`V` selection) and instant toggle between **`PS3 Classic`** (authentic RSX grading, 3D bump-embossed clouds, pitch-black night hemisphere, grazing cloud-peak HDR bloom) and **`High-Res (4K)`** (4K NASA Blue Marble + night city lights).
+3. **PS3 · Gaia (`ps3/gaia`)** — 3D ray-traced Earth with all **8 sweeping ~64-second RPCS3 orbital animation cycles** (orbital phase eclipse, left-to-right solar-glint fly-by, diamond-ring sunrise, low-orbit cyclone dawn, earthrise, lunar corona, Pacific pass, and twilight space approach; `Auto Cycle` + manual `C`/`V` selection) and instant toggle between **`PS3 Classic`** (authentic RSX sun-angle transmittance, 3D bump-embossed clouds, diamond-ring sunrise corona, and grazing HDR bloom) and **`High-Res (4K)`** (4K NASA Blue Marble + night city lights).
 
-### PlayStation Portable (`PSP 6.61 Visual Player`)
-4. **PSP · Wave (`psp/wave`)** — Classic PSP XMB wave ribbon reactive to live audio.
-5. **PSP · Dot Spectrum (`psp/dot-spectrum`)** — 12×14 glowing LED matrix spectrum analyser.
-6. **PSP · Particle Nebula (`psp/nebula`)** — Hardware-instanced 480-sprite additive bokeh nebula.
-7. **PSP · Oscilloscope (`psp/oscilloscope`)** — 5 phase-triggered Catmull-Rom harmonic waveform strands.
-8. **PSP · Retro Bars (`psp/bars`)** — Symmetrical centre-baseline block spectrum with peak ghost trails.
-9. **PSP · Green Curl (`psp/green-curl`)** — Acrobatic 3D double-strand glowing bead curl.
-10. **PSP · Parchment (`psp/paper-ripple`)** — Warm handmade parchment with continuous hair-thin calligraphic sepia pen flourishes.
+### PlayStation Portable (`PSP 6.61 Visual Player` + PSP-1000/2000 LCD Ghosting)
+All 7 PSP visualisers run through an authentic **`Rgba16Float` PSP LCD Ghosting & Framebuffer Persistence** engine (`G` to toggle or adjust via slider) modelling asymmetric PSP-1000/2000 Sharp ASV TFT pixel relaxation and per-mode firmware trails:
+4. **PSP · Wave (`psp/wave`)** — Classic PSP XMB wave ribbon reactive to live audio with soft LCD motion fade.
+5. **PSP · Dot Spectrum (`psp/dot-spectrum`)** — 12×14 glowing LED matrix analyser with falling orange peak-hold dots and decaying trails.
+6. **PSP · Particle Nebula (`psp/nebula`)** — Hardware-instanced 560-sprite additive bokeh cloud nebula with liquid LCD persistence.
+7. **PSP · Oscilloscope (`psp/oscilloscope`)** — Single live phosphor audio waveform painting a ~20-frame 3D web of decaying historical echoes across cycling emerald/amber/aqua/orchid hues.
+8. **PSP · Retro Bars (`psp/bars`)** — 30-column centre-baseline block spectrum on silver-grey with cycling PSP palettes and multi-step fading translucent ghost blocks.
+9. **PSP · Green Curl (`psp/green-curl`)** — Acrobatic 3D double-strand glowing bead curl with comet afterimage trails.
+10. **PSP · Parchment (`psp/paper-ripple`)** — Warm handmade parchment with lingering hair-thin calligraphic sepia pen flourishes.
 
 ---
 
@@ -45,7 +46,7 @@ Requires Rust 1.91+ (`rustup`) and `ffmpeg`:
 ```
 Produces:
 - `dist/PlayStation Visual Lab.app`
-- `dist/PlayStation-Visual-Lab-v1.0.0-macOS-arm64.dmg`
+- `dist/PlayStation-Visual-Lab-v1.1.0-macOS-arm64.dmg`
 
 ### Windows x64 (Single-File Standalone `.exe` + `.zip`)
 Requires Rust 1.91+ (`rustup` with MSVC toolchain):
@@ -54,7 +55,7 @@ powershell -ExecutionPolicy Bypass -File .\tools\package-windows.ps1
 ```
 Produces:
 - `dist\PlayStation Visual Lab.exe` (100% self-contained single-file GUI executable — all shaders and 4K Earth textures are embedded, with zero console popup window when double-clicked)
-- `dist\PlayStation-Visual-Lab-v1.0.0-Windows-x64.zip`
+- `dist\PlayStation-Visual-Lab-v1.1.0-Windows-x64.zip`
 
 ### Development & Test Suite
 ```sh
@@ -78,6 +79,7 @@ cargo run --release
 | `H` | Show / Hide control panel |
 | `M` | Toggle `Authentic` / `Enhanced` audio reactivity |
 | `P` | Toggle PSP `480×272` / 16-bit retro pixel mode |
+| `G` | Toggle PSP LCD ghosting & temporal trail (`0.65` / `Off`) |
 | `[` / `]` | Decrease / Increase audio input gain |
 | `Space` / `R` | Pause / Restart animation |
 | `Backspace` | Reset visual & colour settings to factory defaults |

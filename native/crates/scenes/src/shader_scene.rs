@@ -52,6 +52,10 @@ pub struct ShaderScene {
     uniform_buffer: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     palette_system: PaletteSystem,
+    uses_peak_hold: bool,
+    peaks: [f32; 16],
+    hold_timers: [f32; 16],
+    last_time: Option<f64>,
 }
 
 impl ShaderScene {
@@ -121,7 +125,17 @@ impl ShaderScene {
             layout: &bind_group_layout,
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform_buffer.as_entire_binding() }],
         });
-        Self { pipeline, uniform_buffer, bind_group, palette_system }
+        let uses_peak_hold = matches!(label, "psp/dot-spectrum" | "psp/bars");
+        Self {
+            pipeline,
+            uniform_buffer,
+            bind_group,
+            palette_system,
+            uses_peak_hold,
+            peaks: [0.0; 16],
+            hold_timers: [0.0; 16],
+            last_time: None,
+        }
     }
 }
 
@@ -151,8 +165,36 @@ impl Scene for ShaderScene {
         }
 
         let mut waveform = [[0.0_f32; 4]; 16];
-        for i in 0..64 {
-            waveform[i / 4][i % 4] = clean_signed(spectrum.waveform[i] * gain);
+        if self.uses_peak_hold {
+            let now_t = inputs.clock.time();
+            let dt = match self.last_time {
+                Some(prev) if now_t >= prev => ((now_t - prev) as f32).clamp(0.0, 0.25),
+                _ => {
+                    self.peaks = [0.0; 16];
+                    self.hold_timers = [0.0; 16];
+                    0.0
+                }
+            };
+            self.last_time = Some(now_t);
+            for i in 0..16 {
+                let lvl = bands[i / 4][i % 4];
+                if lvl >= self.peaks[i] {
+                    self.peaks[i] = lvl;
+                    self.hold_timers[i] = 0.20;
+                } else if self.hold_timers[i] > 0.0 {
+                    self.hold_timers[i] = (self.hold_timers[i] - dt).max(0.0);
+                } else {
+                    self.peaks[i] = (self.peaks[i] - dt * 0.66).max(lvl);
+                }
+                if self.peaks[i] < 0.004 {
+                    self.peaks[i] = 0.0;
+                }
+                waveform[i / 4][i % 4] = self.peaks[i];
+            }
+        } else {
+            for i in 0..64 {
+                waveform[i / 4][i % 4] = clean_signed(spectrum.waveform[i] * gain);
+            }
         }
 
         let mut flags = 0_u32;
@@ -164,6 +206,9 @@ impl Scene for ShaderScene {
         }
         if settings.theme != ThemeColor::Original {
             flags |= 8;
+        }
+        if settings.psp_lcd_ghosting > 0.01 {
+            flags |= 16;
         }
 
         let uniforms = SceneUniforms {
@@ -195,7 +240,11 @@ impl Scene for ShaderScene {
         pass.draw(0..3, 0..1);
     }
 
-    fn reset(&mut self) {}
+    fn reset(&mut self) {
+        self.peaks = [0.0; 16];
+        self.hold_timers = [0.0; 16];
+        self.last_time = None;
+    }
 }
 
 #[cfg(test)]

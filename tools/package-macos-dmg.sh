@@ -4,7 +4,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 NATIVE_DIR="${ROOT_DIR}/native"
-VERSION="1.0.0"
+VERSION="1.1.0"
 APP_NAME="PlayStation Visual Lab"
 ARCH="$(uname -m)"
 DIST_DIR="${ROOT_DIR}/dist"
@@ -31,7 +31,7 @@ MASTER_PNG="${WORK_DIR}/icon_1024.png"
 ICONSET_DIR="${WORK_DIR}/AppIcon.iconset"
 mkdir -p "${ICONSET_DIR}"
 
-"${BIN_PATH}" --scene ps3/gaia --camera 7 --gaia-style classic --frames 120 --snapshot "${SNAP_GAIA}"
+"${BIN_PATH}" --scene ps3/gaia --camera 2 --gaia-style classic --frames 720 --snapshot "${SNAP_GAIA}"
 "${BIN_PATH}" --scene ps3/xmb-waves --theme blue --source pulse --frames 90 --snapshot "${SNAP_WAVE}"
 
 # Composite Gaia + glowing XMB wave ribbon inside a macOS rounded-squircle icon with alpha transparency.

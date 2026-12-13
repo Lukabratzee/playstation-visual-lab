@@ -12,7 +12,7 @@ use psvl_core::FidelityMode;
 use crate::shader_scene::SceneUniforms;
 use crate::{COMMON_WGSL, FrameInputs, PSP_NEBULA_WGSL, Scene};
 
-const PARTICLE_COUNT: u32 = 480; // 12 curved 3D arms x 40 bokeh-ring sprites
+const PARTICLE_COUNT: u32 = 560; // 14 curved 3D arms x 40 overlapping bokeh-cloud sprites
 
 pub struct NebulaScene {
     bg_pipeline: wgpu::RenderPipeline,
@@ -152,6 +152,9 @@ impl Scene for NebulaScene {
         }
         if settings.theme != psvl_core::ThemeColor::Original {
             flags |= 8;
+        }
+        if settings.psp_lcd_ghosting > 0.01 {
+            flags |= 16;
         }
 
         let uniforms = SceneUniforms {

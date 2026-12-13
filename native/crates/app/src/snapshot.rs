@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use psvl_audio_core::{Analyzer, AudioSource, Signal, SyntheticSource};
 use psvl_core::{AnimationClock, OverlayStyle, SceneSettings, SpectrumFrame};
-use psvl_scenes::{FrameInputs, SceneId};
+use psvl_scenes::{FrameInputs, PersistencePass, SceneId};
 
 use crate::now_playing::NowPlayingTrack;
 use crate::overlay::{OverlayParams, OverlayRenderer};
@@ -40,26 +40,13 @@ pub fn render_snapshot(
 
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let mut scene = psvl_scenes::create(scene_id, &device, format);
+    let mut persistence = PersistencePass::new(&device, format);
     let mut clock = AnimationClock::fixed_step(60, seed);
     let mut analyzer = Analyzer::new(SAMPLE_RATE);
     let mut source: Option<Box<dyn AudioSource>> =
         signal.map(|sig| Box::new(SyntheticSource::new(sig, SAMPLE_RATE)) as Box<dyn AudioSource>);
 
-    let mut spectrum = SpectrumFrame::silent(0.0);
-    for _ in 0..=frame_index {
-        let t = clock.time();
-        spectrum = match source.as_mut() {
-            Some(src) => analyzer.analyse_source(src.as_mut(), t).clone(),
-            None => SpectrumFrame::silent(t),
-        };
-        if clock.frame() < frame_index {
-            clock.advance(0.0);
-        }
-    }
-
     let (w, h) = (DEFAULT_WIDTH, DEFAULT_HEIGHT);
-    scene.update(&queue, &FrameInputs { clock: &clock, spectrum: &spectrum, settings, viewport: [w, h] });
-
     let size = wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 };
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("snapshot target"),
@@ -80,22 +67,53 @@ pub fn render_snapshot(
         mapped_at_creation: false,
     });
 
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    {
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("snapshot pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
-            })],
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-        });
-        scene.render(&mut pass);
+    // For PSP scenes with temporal LCD ghosting / persistence, warm up the GPU history buffer
+    // across the preceding 28 frames (~0.47 s) so snapshots capture full multi-frame phosphor webs
+    // and falling orange peak-hold trails!
+    let gpu_warmup_start =
+        if scene_id.psp_persistence_profile().is_some() { frame_index.saturating_sub(28) } else { frame_index };
+
+    for step in 0..=frame_index {
+        let t = clock.time();
+        let spectrum = match source.as_mut() {
+            Some(src) => analyzer.analyse_source(src.as_mut(), t).clone(),
+            None => SpectrumFrame::silent(t),
+        };
+        if step >= gpu_warmup_start && step < frame_index {
+            scene.update(&queue, &FrameInputs { clock: &clock, spectrum: &spectrum, settings, viewport: [w, h] });
+            let mut warm_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            persistence.render_scene(
+                &device,
+                &queue,
+                &mut warm_enc,
+                scene_id,
+                scene.as_ref(),
+                settings,
+                &view,
+                [w, h],
+                1.0 / 60.0,
+            );
+            queue.submit(std::iter::once(warm_enc.finish()));
+        } else if step == frame_index {
+            scene.update(&queue, &FrameInputs { clock: &clock, spectrum: &spectrum, settings, viewport: [w, h] });
+        }
+        if clock.frame() < frame_index {
+            clock.advance(0.0);
+        }
     }
+
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    persistence.render_scene(
+        &device,
+        &queue,
+        &mut encoder,
+        scene_id,
+        scene.as_ref(),
+        settings,
+        &view,
+        [w, h],
+        1.0 / 60.0,
+    );
 
     let mut extra_commands = Vec::new();
     if draw_overlay && settings.overlay_style != OverlayStyle::Off {

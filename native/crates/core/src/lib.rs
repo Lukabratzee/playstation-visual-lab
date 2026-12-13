@@ -103,6 +103,9 @@ pub struct SceneSettings {
     pub hour_override: Option<f32>,
     /// When true, PSP scenes quantise resolution to 480x272 and 16-bit colour steps.
     pub retro_pixel_mode: bool,
+    /// PSP LCD ghosting & framebuffer persistence strength (`0.0` = instant per-frame clear,
+    /// `0.65` = authentic PSP-1000/2000 TFT LCD decay & temporal afterimage, `1.0` = heavy trail).
+    pub psp_lcd_ghosting: f32,
     /// Gaia camera preset: `0` = Auto-cycle all angles, `1..=8` = lock to specific camera angle.
     pub gaia_camera: u8,
     /// Gaia visual style: `true` = true-colour Modern 4K NASA Blue Marble,
@@ -127,6 +130,7 @@ impl Default for SceneSettings {
             month_override: None,
             hour_override: None,
             retro_pixel_mode: false,
+            psp_lcd_ghosting: 0.65,
             gaia_camera: 0,
             gaia_high_res: true,
             overlay_style: OverlayStyle::Auto,

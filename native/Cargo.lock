@@ -2038,7 +2038,7 @@ checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
 
 [[package]]
 name = "psvl-app"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "cpal",
  "egui",
@@ -2056,18 +2056,18 @@ dependencies = [
 
 [[package]]
 name = "psvl-audio-core"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "psvl-core",
 ]
 
 [[package]]
 name = "psvl-core"
-version = "1.0.0"
+version = "1.1.0"
 
 [[package]]
 name = "psvl-scenes"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "bytemuck",
  "image",

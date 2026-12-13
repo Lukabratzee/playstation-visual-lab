@@ -5,10 +5,12 @@
 
 mod gaia;
 mod nebula;
+mod persistence;
 mod shader_scene;
 
 use gaia::GaiaScene;
 use nebula::NebulaScene;
+pub use persistence::{PersistencePass, PspPersistenceProfile};
 use psvl_core::{AnimationClock, SceneSettings, SpectrumFrame};
 use shader_scene::{PaletteSystem, ShaderScene};
 
@@ -91,7 +93,7 @@ const INFOS: [SceneInfo; 10] = [
         title: "Gaia",
         system: "PS3",
         experimental: true,
-        description: "PS3 Music Visualiser #3: 3D NASA Earth with all 8 RPCS3 camera angles (press C to pick or auto-cycle).",
+        description: "PS3 Music Visualiser #3: 3D planetary Earth with all 8 sweeping RPCS3 orbital animation cycles (press C/V).",
     },
     SceneInfo {
         id: "psp/wave",
@@ -105,28 +107,28 @@ const INFOS: [SceneInfo; 10] = [
         title: "Dot Spectrum (Mode 2)",
         system: "PSP",
         experimental: true,
-        description: "12-column glowing cyan dot-matrix analyser transitioning to warm amber on peaks.",
+        description: "12-column glowing cyan dot-matrix analyser with falling orange peak-hold dots and LCD trails.",
     },
     SceneInfo {
         id: "psp/nebula",
         title: "Particle Nebula (Mode 3)",
         system: "PSP",
         experimental: true,
-        description: "Swirling emerald-and-white luminous particle vortex radiating from a bright core.",
+        description: "Swirling emerald-and-white luminous bokeh cloud vortex with soft PSP LCD afterimage.",
     },
     SceneInfo {
         id: "psp/oscilloscope",
         title: "Oscilloscope (Mode 4)",
         system: "PSP",
         experimental: true,
-        description: "Intertwined golden-amber harmonic waveform ribbons driven by real PCM audio.",
+        description: "Single live phosphor audio waveform painting a decaying ~20-frame 3D web of historical echoes.",
     },
     SceneInfo {
         id: "psp/bars",
         title: "Retro Bars (Mode 5)",
         system: "PSP",
         experimental: true,
-        description: "Chunky taupe square-block spectrum bars expanding from a center baseline on light grey.",
+        description: "Chunky square-block spectrum bars on silver-grey with fading translucent ghost blocks.",
     },
     SceneInfo {
         id: "psp/green-curl",
@@ -144,17 +146,17 @@ const INFOS: [SceneInfo; 10] = [
     },
 ];
 
-/// Selectable Gaia camera presets (`0` = Auto-cycle all 8 RPCS3 angles, `1..=8` = locked angle).
+/// Selectable Gaia camera presets (`0` = Auto-cycle all 8 RPCS3 cycles, `1..=8` = locked cycle).
 pub const GAIA_CAMERA_NAMES: [&str; 9] = [
-    "Auto Cycle (All 8 PS3 Angles)",
-    "1 · Earthrise Horizon",
-    "2 · Pacific Solar Glint",
-    "3 · Solar Eclipse & Moon",
-    "4 · Twilight Terminator",
-    "5 · Upper-Right Crescent",
-    "6 · Lower-Left Setting Limb",
-    "7 · Sahara & Med Overhead",
-    "8 · Distant Blue Marble",
+    "Auto Cycle (All 8 PS3 Sequences)",
+    "1 \u{b7} Orbital Phase Eclipse",
+    "2 \u{b7} Blazing Glint Fly-By",
+    "3 \u{b7} Diamond-Ring Sunrise",
+    "4 \u{b7} Low-Orbit Cyclone Dawn",
+    "5 \u{b7} Earthrise Horizon",
+    "6 \u{b7} Lunar Eclipse & Corona",
+    "7 \u{b7} Close Pacific Glint Pass",
+    "8 \u{b7} Twilight Space Approach",
 ];
 
 impl SceneId {
@@ -189,6 +191,57 @@ impl SceneId {
 
     pub fn from_id(text: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|&id| id.info().id.eq_ignore_ascii_case(text))
+    }
+
+    /// Per-mode PSP-1000/2000 LCD + firmware temporal persistence profile (`None` for PS3 scenes).
+    pub fn psp_persistence_profile(self) -> Option<PspPersistenceProfile> {
+        match self {
+            SceneId::Ps3XmbWaves | SceneId::Ps3Canyon | SceneId::Ps3Gaia => None,
+            SceneId::PspWave => Some(PspPersistenceProfile {
+                attack_tau: 0.022,
+                release_tau: 0.068,
+                trail_softness: 0.08,
+                dark_on_light: false,
+            }),
+            SceneId::PspDotSpectrum => Some(PspPersistenceProfile {
+                attack_tau: 0.007,
+                release_tau: 0.072,
+                trail_softness: 0.05,
+                dark_on_light: false,
+            }),
+            SceneId::PspNebula => Some(PspPersistenceProfile {
+                attack_tau: 0.015,
+                release_tau: 0.105,
+                trail_softness: 0.14,
+                dark_on_light: false,
+            }),
+            SceneId::PspOscilloscope => Some(PspPersistenceProfile {
+                // PSP 6.61 Mode 4 firmware accumulates ~18-22 crisp historical waveform echoes (`m4_osc_strip.png`).
+                attack_tau: 0.003,
+                release_tau: 0.185,
+                trail_softness: 0.03,
+                dark_on_light: false,
+            }),
+            SceneId::PspBars => Some(PspPersistenceProfile {
+                attack_tau: 0.008,
+                release_tau: 0.086,
+                trail_softness: 0.04,
+                dark_on_light: true,
+            }),
+            SceneId::PspGreenCurl => Some(PspPersistenceProfile {
+                attack_tau: 0.009,
+                release_tau: 0.095,
+                trail_softness: 0.11,
+                dark_on_light: false,
+            }),
+            SceneId::PspPaperRipple => Some(PspPersistenceProfile {
+                // Lingering sepia ink flourishes slowly fading back into terracotta parchment (`m7_paper_strip.png`).
+                attack_tau: 0.014,
+                release_tau: 0.230,
+                trail_softness: 0.06,
+                dark_on_light: true,
+            }),
+        }
     }
 
     fn shader_body(self) -> &'static str {

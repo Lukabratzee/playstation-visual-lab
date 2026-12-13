@@ -113,6 +113,10 @@ fn has_custom_theme() -> bool {
     return (u.flags & 8u) != 0u;
 }
 
+fn has_persistence() -> bool {
+    return (u.flags & 16u) != 0u;
+}
+
 fn psp_uv(raw_uv: vec2<f32>) -> vec2<f32> {
     if ((u.flags & 1u) != 0u) {
         let grid = vec2<f32>(480.0, 272.0);

@@ -1,5 +1,24 @@
-// PSP Visual Player Mode 5: Retro Bars — clean light-grey canvas with chunky taupe square-block
-// spectrum columns expanding symmetrically from a center baseline + subtle ghost peak blocks.
+// PSP Visual Player Mode 5: Retro Bars — matched to 60 fps lossless PPSSPP `acc1` captures
+// (`m5_bars_strip.png` & `m5_bars_music_strip.png`): clean `#C8C8C8` silver-grey canvas with 30
+// chunky square-block columns, smoothly cycling block palette (warm taupe / emerald green / slate)
+// in Original mode, and smoothly decaying translucent peak ghost blocks!
+
+fn bars_orig_palette(cycle_t: f32) -> vec3<f32> {
+    let seg = fract(cycle_t) * 3.0;
+    let idx = i32(floor(seg));
+    let f = smoothstep(0.0, 1.0, fract(seg));
+
+    // 0: Warm rose-taupe (`m5_bars_strip.png`)
+    let c0 = vec3<f32>(0.46, 0.36, 0.28);
+    // 1: Classic PSP emerald forest green (`m5_bars_music_strip.png` `#286E34`)
+    let c1 = vec3<f32>(0.16, 0.43, 0.21);
+    // 2: Deep slate-indigo
+    let c2 = vec3<f32>(0.24, 0.35, 0.48);
+
+    if (idx == 0) { return mix(c0, c1, f); }
+    if (idx == 1) { return mix(c1, c2, f); }
+    return mix(c2, c0, f);
+}
 
 @fragment
 fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
@@ -8,14 +27,14 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let react = max(0.50, u.reactivity);
 
     let themed = has_custom_theme();
-    // Clean neutral light-grey canvas in Original mode; softly tinted canvas when a fixed Theme Colour is chosen.
-    var col = select(
-        vec3<f32>(0.78, 0.78, 0.79),
+    let canvas_col = select(
+        vec3<f32>(0.784, 0.784, 0.788),
         mix(vec3<f32>(0.80, 0.80, 0.82), u.palette_top.rgb * 0.45 + vec3<f32>(0.55), 0.36),
         themed,
     );
+    var col = canvas_col;
 
-    let cols = 28.0;
+    let cols = 30.0;
     let rows = 15.0;
     let center_row = 7;
 
@@ -24,30 +43,35 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let row_idx = i32(floor(cell_xy.y));
     let f = fract(cell_xy);
 
-    // Crisp square block margin inside each cell.
-    let in_block = f.x > 0.10 && f.x < 0.90 && f.y > 0.12 && f.y < 0.88;
+    let in_block = f.x > 0.08 && f.x < 0.92 && f.y > 0.11 && f.y < 0.89;
 
     if (in_block) {
-        // Mirror / span 16 FFT bands across the 28 columns.
-        let b_idx = clamp((col_idx * 15) / 27, 0, 15);
-        let lvl = clamp(band_at(b_idx) * (0.85 + react * 0.55), 0.0, 1.0);
+        let b_idx = clamp((col_idx * 15) / 29, 0, 15);
+        let gain_scale = 0.85 + react * 0.55;
+        let lvl = clamp(band_at(b_idx) * gain_scale, 0.0, 1.0);
+        let peak_lvl = clamp(wave_at(b_idx) * gain_scale, lvl, 1.0);
+
         let span = i32(round(lvl * 5.5));
+        let peak_span_f = peak_lvl * 5.5;
+        let peak_span = i32(ceil(peak_span_f));
         let dist_from_center = abs(row_idx - center_row);
 
-        // Always draw the solid center baseline row, plus active bars above/below.
+        let grad_t = f32(dist_from_center) / 6.0;
+        let orig_base = bars_orig_palette(u.time * 0.022);
+        let orig_shade = mix(orig_base, min(orig_base * 1.28 + vec3<f32>(0.04), vec3<f32>(0.90)), grad_t);
+
+        let base_t = clamp(u.palette_top.rgb * 0.78, vec3<f32>(0.05), vec3<f32>(0.88));
+        let luma_t = dot(base_t, vec3<f32>(0.299, 0.587, 0.114));
+        let vivid = clamp(mix(vec3<f32>(luma_t), base_t, 1.65), vec3<f32>(0.04), vec3<f32>(0.92));
+        let theme_shade = mix(vivid * 0.72, vivid * 1.04, grad_t);
+        let bar_col = select(orig_shade, theme_shade, themed);
+
         if (dist_from_center <= span) {
-            let grad_t = f32(dist_from_center) / 6.0;
-            let orig_shade = mix(vec3<f32>(0.45, 0.37, 0.25), vec3<f32>(0.58, 0.49, 0.36), grad_t);
-            // Boost chroma and deepen luminance so themed bars pop vividly against the light-grey canvas!
-            let base_t = clamp(u.palette_top.rgb * 0.78, vec3<f32>(0.05), vec3<f32>(0.88));
-            let luma_t = dot(base_t, vec3<f32>(0.299, 0.587, 0.114));
-            let vivid = clamp(mix(vec3<f32>(luma_t), base_t, 1.65), vec3<f32>(0.04), vec3<f32>(0.92));
-            let theme_shade = mix(vivid * 0.72, vivid * 1.04, grad_t);
-            col = select(orig_shade, theme_shade, themed);
-        } else if (dist_from_center <= span + 2 && lvl > 0.08) {
-            // Subtle light-grey ghost trail blocks above/below peaks.
-            let theme_ghost = mix(vec3<f32>(0.68, 0.68, 0.70), u.palette_top.rgb * 0.75 + vec3<f32>(0.25), 0.35);
-            col = select(vec3<f32>(0.68, 0.68, 0.69), theme_ghost, themed);
+            col = bar_col;
+        } else if (dist_from_center <= peak_span && peak_lvl > 0.04) {
+            // Smoothly decaying translucent ghost blocks (`m5_bars_music_strip.png` ~42% alpha).
+            let fade = clamp(1.0 - (f32(dist_from_center) - f32(span) - 0.35) / max(peak_span_f - f32(span) + 0.8, 1.0), 0.16, 0.52);
+            col = mix(canvas_col, bar_col, fade * 0.82);
         }
     }
 

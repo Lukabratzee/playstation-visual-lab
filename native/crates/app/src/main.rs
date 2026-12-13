@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use psvl_audio_core::{Analyzer, AudioSource, Signal, SyntheticSource};
 use psvl_core::{AnimationClock, FidelityMode, SpectrumFrame};
-use psvl_scenes::{FrameInputs, GAIA_CAMERA_NAMES, Scene, SceneId};
+use psvl_scenes::{FrameInputs, GAIA_CAMERA_NAMES, PersistencePass, Scene, SceneId};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, WindowEvent};
@@ -73,6 +73,7 @@ struct State {
     // Field order is drop order: GPU-backed objects go before the window.
     // All 10 scenes are pre-compiled & cached so Left/Right scene switches take 0.00 ms (zero hitch).
     overlay: OverlayRenderer,
+    persistence: PersistencePass,
     scenes: Vec<Box<dyn Scene>>,
     egui: EguiLayer,
     gpu: Gpu,
@@ -111,6 +112,9 @@ impl State {
         if let Some(high_res) = cli.gaia_high_res {
             settings.gaia_high_res = high_res;
         }
+        if let Some(ghosting) = cli.psp_ghosting {
+            settings.psp_lcd_ghosting = ghosting;
+        }
         if let Some(overlay) = cli.overlay {
             settings.overlay_style = overlay;
         }
@@ -141,6 +145,7 @@ impl State {
 
         let mut scenes: Vec<Box<dyn Scene>> =
             SceneId::ALL.into_iter().map(|id| psvl_scenes::create(id, &gpu.device, gpu.config.format)).collect();
+        let persistence = PersistencePass::new(&gpu.device, gpu.config.format);
         let egui = EguiLayer::new(&window, &gpu);
         let live_seed = if cli.fixed_step || cli.seed_explicit { cli.seed } else { fresh_time_seed() };
         let clock = if cli.fixed_step {
@@ -167,6 +172,7 @@ impl State {
 
         Ok(Self {
             overlay: OverlayRenderer::new(),
+            persistence,
             scenes,
             egui,
             gpu,
@@ -261,6 +267,10 @@ impl State {
                     _ if s.eq_ignore_ascii_case("p") => {
                         self.controls.settings.retro_pixel_mode = !self.controls.settings.retro_pixel_mode;
                     }
+                    _ if s.eq_ignore_ascii_case("g") => {
+                        self.controls.settings.psp_lcd_ghosting =
+                            if self.controls.settings.psp_lcd_ghosting > 0.01 { 0.0 } else { 0.65 };
+                    }
                     _ if s.eq_ignore_ascii_case("c") => {
                         let count = GAIA_CAMERA_NAMES.len() as u8;
                         self.controls.settings.gaia_camera = (self.controls.settings.gaia_camera + 1) % count;
@@ -282,6 +292,8 @@ impl State {
     fn apply_controls(&mut self) {
         if self.controls.scene != self.scene_id {
             self.scene_id = self.controls.scene;
+            self.scenes[self.scene_id.index()].reset();
+            self.persistence.reset();
             if matches!(self.clock.mode(), psvl_core::ClockMode::RealTime) {
                 self.clock = AnimationClock::real_time(fresh_time_seed());
             }
@@ -307,6 +319,7 @@ impl State {
                 self.clock.reset();
             }
             self.scenes[self.scene_id.index()].reset();
+            self.persistence.reset();
             self.analyzer.reset();
         }
         if std::mem::take(&mut self.controls.toggle_fullscreen) {
@@ -339,6 +352,7 @@ impl State {
             .into_iter()
             .map(|id| psvl_scenes::create(id, &self.gpu.device, self.gpu.config.format))
             .collect();
+        self.persistence = PersistencePass::new(&self.gpu.device, self.gpu.config.format);
         self.egui = EguiLayer::new(&self.window, &self.gpu);
         self.overlay.reset_textures();
         self.device_recoveries += 1;
@@ -475,24 +489,31 @@ impl State {
                 viewport: [width, height],
             },
         );
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("scene"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            });
-            active_scene.render(&mut pass);
-        }
+        let sim_dt = if self.clock.is_paused() {
+            0.0
+        } else {
+            match self.clock.mode() {
+                psvl_core::ClockMode::FixedStep { hz } => 1.0 / f64::from(hz.max(1)),
+                psvl_core::ClockMode::RealTime => {
+                    if dt > 0.0 {
+                        dt
+                    } else {
+                        1.0 / 60.0
+                    }
+                }
+            }
+        };
+        self.persistence.render_scene(
+            device,
+            queue,
+            &mut encoder,
+            self.scene_id,
+            active_scene.as_ref(),
+            &self.controls.settings,
+            &view,
+            [width, height],
+            sim_dt,
+        );
         {
             let mut pass = encoder
                 .begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -674,6 +695,9 @@ fn main() -> ExitCode {
         }
         if let Some(high_res) = cli.gaia_high_res {
             settings.gaia_high_res = high_res;
+        }
+        if let Some(ghosting) = cli.psp_ghosting {
+            settings.psp_lcd_ghosting = ghosting;
         }
         if let Some(overlay) = cli.overlay {
             settings.overlay_style = overlay;

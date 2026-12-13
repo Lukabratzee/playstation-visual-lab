@@ -71,7 +71,7 @@ pub fn draw(ctx: &egui::Context, controls: &mut Controls, diag: &Diagnostics<'_>
     egui::SidePanel::left("controls").resizable(false).exact_width(330.0).frame(frame).show(ctx, |ui| {
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.heading("PlayStation Visual Lab");
-            ui.label(RichText::new("v1.0 \u{b7} PS3 & PSP Audio Visualiser").weak());
+            ui.label(RichText::new("v1.1 \u{b7} PS3 & PSP Audio Visualiser").weak());
             ui.separator();
 
             scene_picker(ui, controls, diag);
@@ -268,6 +268,8 @@ fn fidelity(ui: &mut egui::Ui, settings: &mut SceneSettings) {
             settings.hue_radians = 0.0;
         }
     });
+    ui.add(egui::Slider::new(&mut settings.psp_lcd_ghosting, 0.0..=1.0).text("PSP LCD ghosting (G)").fixed_decimals(2))
+        .on_hover_text("Authentic PSP-1000/2000 LCD pixel relaxation & temporal trail on PSP visualisers (0 = off)");
     ui.checkbox(&mut settings.retro_pixel_mode, "PSP 480x272 / 16-bit retro mode (P)");
 }
 

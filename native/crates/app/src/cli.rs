@@ -19,6 +19,7 @@ OPTIONS:
                                              green, violet, teal, blue, purple, amber, brown, red)
   --camera <0..8>                            Gaia camera angle (0 = auto cycle, 1..8 = lock angle)
   --gaia-style <classic|4k>                  Gaia look (classic = PS3 RSX grading, 4k = true-colour 4K)
+  --psp-ghosting <0.0..1.0>                  PSP LCD ghosting & trail strength (default: 0.65, 0 = off)
   --overlay <auto|ps3|psp|off>               Now Playing music overlay (default: auto)
   --source <live|mic|off|silence|tone|pulse|sweep>
                                              Audio source to analyse (default: live)
@@ -39,7 +40,7 @@ KEYS:
   Left/Right   Previous / Next visualiser    1-9, 0   Jump to visualiser 1-10
   Up/Down      Previous / Next theme colour  C / V    Next / Prev Gaia camera angle
   F            Fullscreen (Esc exits)        H        Show / hide control panel
-  M            Authentic / Enhanced mode     P        PSP Retro 480x272 / 16-bit toggle
+  M            Authentic / Enhanced mode     P / G    PSP Retro 480x272 / LCD Ghosting toggle
   O            Cycle PS3 / PSP music HUD     Space/R  Pause / Restart animation
   [ / ]        Audio sensitivity -/+";
 
@@ -57,6 +58,7 @@ pub struct Cli {
     pub theme: Option<ThemeColor>,
     pub camera: Option<u8>,
     pub gaia_high_res: Option<bool>,
+    pub psp_ghosting: Option<f32>,
     pub overlay: Option<OverlayStyle>,
     pub source: SourceChoice,
     pub mode: Option<FidelityMode>,
@@ -76,6 +78,7 @@ impl Default for Cli {
             theme: None,
             camera: None,
             gaia_high_res: None,
+            psp_ghosting: None,
             overlay: None,
             source: SourceChoice::LiveSystem,
             mode: None,
@@ -125,6 +128,14 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Option<Cli>, Str
                     "4k" | "high-res" => true,
                     other => return Err(format!("unknown --gaia-style `{other}` (expected classic or 4k)")),
                 });
+            }
+            "--psp-ghosting" => {
+                let raw = value("--psp-ghosting")?;
+                let g: f32 = raw.parse().map_err(|_| format!("--psp-ghosting expects 0.0..=1.0, got `{raw}`"))?;
+                if !g.is_finite() || !(0.0..=1.0).contains(&g) {
+                    return Err(format!("--psp-ghosting expects 0.0..=1.0, got `{raw}`"));
+                }
+                cli.psp_ghosting = Some(g);
             }
             "--overlay" => {
                 let raw = value("--overlay")?;
@@ -197,6 +208,8 @@ mod tests {
             "blue",
             "--gaia-style",
             "classic",
+            "--psp-ghosting",
+            "0.8",
             "--overlay",
             "psp",
             "--source",
@@ -219,6 +232,7 @@ mod tests {
         assert_eq!(cli.scene, Some(SceneId::Ps3Gaia));
         assert_eq!(cli.theme, Some(ThemeColor::Blue));
         assert_eq!(cli.gaia_high_res, Some(false));
+        assert_eq!(cli.psp_ghosting, Some(0.8));
         assert_eq!(cli.overlay, Some(OverlayStyle::Psp));
         assert_eq!(cli.source, SourceChoice::Synthetic(Signal::Pulse75Bpm));
         assert_eq!(cli.mode, Some(FidelityMode::Authentic));

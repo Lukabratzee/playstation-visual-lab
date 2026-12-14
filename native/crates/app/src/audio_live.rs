@@ -297,8 +297,32 @@ impl LiveAudioSource {
                 move |data: &[f32], _| {
                     if let Ok(mut rb) = ring_cb.try_lock() {
                         for frame in data.chunks(channels.max(1)) {
-                            let mono = frame.iter().copied().sum::<f32>() / channels.max(1) as f32;
-                            rb.push_mono(mono);
+                            rb.push_mono(mix_channels_f32(frame));
+                        }
+                    }
+                },
+                err_fn,
+                None,
+            ),
+            cpal::SampleFormat::F64 => device.build_input_stream(
+                &config,
+                move |data: &[f64], _| {
+                    if let Ok(mut rb) = ring_cb.try_lock() {
+                        for frame in data.chunks(channels.max(1)) {
+                            rb.push_mono(mix_channels_iter(frame.iter().map(|&s| s as f32), frame.len()));
+                        }
+                    }
+                },
+                err_fn,
+                None,
+            ),
+            cpal::SampleFormat::I32 => device.build_input_stream(
+                &config,
+                move |data: &[i32], _| {
+                    if let Ok(mut rb) = ring_cb.try_lock() {
+                        const INV_I32: f32 = 1.0 / 2_147_483_648.0;
+                        for frame in data.chunks(channels.max(1)) {
+                            rb.push_mono(mix_channels_iter(frame.iter().map(|&s| s as f32 * INV_I32), frame.len()));
                         }
                     }
                 },
@@ -310,9 +334,7 @@ impl LiveAudioSource {
                 move |data: &[i16], _| {
                     if let Ok(mut rb) = ring_cb.try_lock() {
                         for frame in data.chunks(channels.max(1)) {
-                            let mono =
-                                frame.iter().map(|&s| f32::from(s) / 32768.0).sum::<f32>() / channels.max(1) as f32;
-                            rb.push_mono(mono);
+                            rb.push_mono(mix_channels_iter(frame.iter().map(|&s| f32::from(s) / 32768.0), frame.len()));
                         }
                     }
                 },
@@ -324,9 +346,37 @@ impl LiveAudioSource {
                 move |data: &[u16], _| {
                     if let Ok(mut rb) = ring_cb.try_lock() {
                         for frame in data.chunks(channels.max(1)) {
-                            let mono = frame.iter().map(|&s| (f32::from(s) - 32768.0) / 32768.0).sum::<f32>()
-                                / channels.max(1) as f32;
-                            rb.push_mono(mono);
+                            rb.push_mono(mix_channels_iter(
+                                frame.iter().map(|&s| (f32::from(s) - 32768.0) / 32768.0),
+                                frame.len(),
+                            ));
+                        }
+                    }
+                },
+                err_fn,
+                None,
+            ),
+            cpal::SampleFormat::I8 => device.build_input_stream(
+                &config,
+                move |data: &[i8], _| {
+                    if let Ok(mut rb) = ring_cb.try_lock() {
+                        for frame in data.chunks(channels.max(1)) {
+                            rb.push_mono(mix_channels_iter(frame.iter().map(|&s| f32::from(s) / 128.0), frame.len()));
+                        }
+                    }
+                },
+                err_fn,
+                None,
+            ),
+            cpal::SampleFormat::U8 => device.build_input_stream(
+                &config,
+                move |data: &[u8], _| {
+                    if let Ok(mut rb) = ring_cb.try_lock() {
+                        for frame in data.chunks(channels.max(1)) {
+                            rb.push_mono(mix_channels_iter(
+                                frame.iter().map(|&s| (f32::from(s) - 128.0) / 128.0),
+                                frame.len(),
+                            ));
                         }
                     }
                 },
@@ -356,6 +406,36 @@ impl AudioSource for LiveAudioSource {
             rb.copy_latest(out);
         } else {
             out.fill(0.0);
+        }
+    }
+}
+
+/// Mix a multi-channel frame to mono without attenuating 2-channel stereo playback (e.g. MusicBee
+/// or VLC) by 4x on 5.1 / 7.1 surround output devices.
+#[inline]
+fn mix_channels_f32(frame: &[f32]) -> f32 {
+    match frame {
+        [] => 0.0,
+        [m] => *m,
+        [l, r] => (*l + *r) * 0.5,
+        [l, r, rest @ ..] => {
+            let front = (*l + *r) * 0.5;
+            let sur = rest.iter().copied().sum::<f32>() / rest.len() as f32;
+            (front + sur * 0.707).clamp(-1.0, 1.0)
+        }
+    }
+}
+
+#[inline]
+fn mix_channels_iter<I: Iterator<Item = f32>>(mut it: I, len: usize) -> f32 {
+    match len {
+        0 => 0.0,
+        1 => it.next().unwrap_or(0.0),
+        2 => (it.next().unwrap_or(0.0) + it.next().unwrap_or(0.0)) * 0.5,
+        n => {
+            let front = (it.next().unwrap_or(0.0) + it.next().unwrap_or(0.0)) * 0.5;
+            let sur = it.sum::<f32>() / (n - 2) as f32;
+            (front + sur * 0.707).clamp(-1.0, 1.0)
         }
     }
 }

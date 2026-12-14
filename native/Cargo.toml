@@ -8,7 +8,7 @@ resolver = "3" # MSRV-aware: picks dependency versions that build on `rust-versi
 members = ["crates/core", "crates/audio-core", "crates/scenes", "crates/app"]
 
 [workspace.package]
-version = "1.1.0"
+version = "1.1.1"
 edition = "2024"
 # Oldest toolchain we build on. The developer Mac currently has stable 1.91.1;
 # see docs/STATUS.md for the exact toolchain used for each recorded run.

@@ -4,13 +4,18 @@
 //! 60 FPS render loop never blocks, and smoothly interpolates playback elapsed
 //! time between polls while `is_playing` is true.
 //!
-//! - **Windows**: Native WinRT `GlobalSystemMediaTransportControlsSessionManager`
-//!   (picks up Spotify, Apple Music, Windows Media Player, VLC, Tidal, Foobar2000,
-//!   Chrome/Edge/Firefox YouTube & SoundCloud, etc. with album artwork).
-//! - **macOS**: Non-intrusive JXA (`NSWorkspace.runningApplications` check first so
-//!   closed apps are never launched) covering Spotify, Apple Music, VOX, Swinsian,
-//!   VLC, plus active web-player tabs in Safari/Chrome/Brave/Arc, with per-track
-//!   album artwork caching.
+//! - **Windows**:
+//!   1. Native WinRT `GlobalSystemMediaTransportControlsSessionManager` (`SMTC` — Spotify,
+//!      Apple Music, Windows Media Player, TIDAL, Chrome/Edge/Firefox YouTube & SoundCloud).
+//!   2. Native Win32 desktop player scanner (`EnumWindows` + `QueryFullProcessImageNameW`)
+//!      paired with WASAPI `IAudioSessionManager2` active-audio session detection and local
+//!      tag/artwork probing (`media_tags.rs`) so **MusicBee** (`MusicBee.exe`), **VLC**
+//!      (`vlc.exe`), **foobar2000**, **AIMP**, and **Winamp** work 100% out-of-the-box
+//!      with zero third-party plugins!
+//! - **macOS**: Non-intrusive JXA (`NSWorkspace.runningApplications` check first so closed
+//!   apps are never launched) covering Spotify, Apple Music, VOX, **VLC** (with full local
+//!   file tag, codec & embedded/folder cover-art extraction via `pathOfCurrentItem`), plus
+//!   active web-player tabs in Safari/Chrome/Brave/Arc.
 //! - **Linux**: MPRIS via `playerctl` if installed.
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,6 +24,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use image::imageops::FilterType;
+
+use crate::media_tags::LocalFileMetadata;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(1200);
 const ARTWORK_MAX_PX: u32 = 160;
@@ -60,6 +67,44 @@ impl NowPlayingTrack {
     }
 }
 
+#[derive(Default)]
+struct PollState {
+    cached_art: Option<(String, Option<Arc<ArtworkImage>>)>,
+    #[allow(dead_code)]
+    cached_local: Option<(String, LocalFileMetadata)>,
+    #[allow(dead_code)]
+    elapsed_key: String,
+    #[allow(dead_code)]
+    elapsed_secs: f64,
+    #[allow(dead_code)]
+    elapsed_last_tick: Option<Instant>,
+}
+
+impl PollState {
+    #[allow(dead_code)]
+    fn update_elapsed(&mut self, key: &str, is_playing: bool, duration_secs: Option<f64>, now: Instant) -> f64 {
+        if self.elapsed_key != key {
+            self.elapsed_key.clear();
+            self.elapsed_key.push_str(key);
+            self.elapsed_secs = 0.0;
+            self.elapsed_last_tick = Some(now);
+            return 0.0;
+        }
+        if let Some(prev) = self.elapsed_last_tick
+            && is_playing
+        {
+            self.elapsed_secs += now.saturating_duration_since(prev).as_secs_f64();
+            if let Some(dur) = duration_secs
+                && dur > 0.0
+            {
+                self.elapsed_secs = self.elapsed_secs.min(dur);
+            }
+        }
+        self.elapsed_last_tick = Some(now);
+        self.elapsed_secs
+    }
+}
+
 /// Handle owned by the main thread; drops stop the background poller cleanly.
 pub struct NowPlayingMonitor {
     latest: Arc<Mutex<Option<NowPlayingTrack>>>,
@@ -77,9 +122,15 @@ impl NowPlayingMonitor {
         let worker = thread::Builder::new()
             .name("psvl-now-playing".to_owned())
             .spawn(move || {
-                let mut cached_art: Option<(String, Option<Arc<ArtworkImage>>)> = None;
+                #[cfg(target_os = "windows")]
+                unsafe {
+                    use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+                    let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                }
+
+                let mut state = PollState::default();
                 while !stop_bg.load(Ordering::Relaxed) {
-                    let next = poll_once(&mut cached_art);
+                    let next = poll_once(&mut state);
                     if let Ok(mut slot) = latest_bg.lock() {
                         *slot = next;
                     }
@@ -127,6 +178,8 @@ pub(crate) fn infer_codec_badge(kind_or_source: &str) -> &'static str {
     let lower = kind_or_source.to_ascii_lowercase();
     if lower.contains("apple lossless") || lower.contains("alac") {
         "ALAC"
+    } else if lower.contains("dsd") || lower.contains("dsf") || lower.contains("dff") {
+        "DSD"
     } else if lower.contains("flac") {
         "FLAC"
     } else if lower.contains("wav") || lower.contains("aiff") || lower.contains("pcm") {
@@ -137,6 +190,8 @@ pub(crate) fn infer_codec_badge(kind_or_source: &str) -> &'static str {
         "OGG"
     } else if lower.contains("opus") {
         "OPUS"
+    } else if lower.contains("wma") {
+        "WMA"
     } else {
         "AAC"
     }
@@ -159,6 +214,10 @@ pub(crate) fn friendly_windows_app_name(aumid: &str) -> (&'static str, &'static 
         ("TIDAL", "FLAC")
     } else if lower.contains("musicbee") {
         ("MusicBee", "MP3")
+    } else if lower.contains("aimp") {
+        ("AIMP", "FLAC")
+    } else if lower.contains("winamp") {
+        ("Winamp", "MP3")
     } else if lower.contains("chrome") {
         ("Google Chrome", "AAC")
     } else if lower.contains("msedge") || lower.contains("edge") {
@@ -183,6 +242,7 @@ pub(crate) struct RawKVTrack {
     pub position_secs: Option<f64>,
     pub kind: String,
     pub art_url: String,
+    pub file_path: String,
 }
 
 #[allow(dead_code)]
@@ -204,8 +264,6 @@ pub(crate) fn parse_kv_lines(output: &str) -> Option<RawKVTrack> {
                     && d.is_finite()
                     && d > 0.0
                 {
-                    // Spotify AppleScript reports track duration in milliseconds (e.g. 249000),
-                    // whereas Apple Music / VLC / VOX report seconds (e.g. 249.0).
                     if raw.app.eq_ignore_ascii_case("Spotify") && d > 1800.0 {
                         d /= 1000.0;
                     }
@@ -222,6 +280,7 @@ pub(crate) fn parse_kv_lines(output: &str) -> Option<RawKVTrack> {
             }
             "KIND" => raw.kind = v.to_owned(),
             "ART_URL" => raw.art_url = v.to_owned(),
+            "FILE_PATH" => raw.file_path = v.to_owned(),
             _ => {}
         }
     }
@@ -232,7 +291,7 @@ pub(crate) fn parse_kv_lines(output: &str) -> Option<RawKVTrack> {
 }
 
 // ============================================================================
-// macOS Backend (Non-intrusive JXA via NSWorkspace + per-track artwork cache)
+// macOS Backend (Non-intrusive JXA via NSWorkspace + VLC local tag/art probing)
 // ============================================================================
 
 #[cfg(target_os = "macos")]
@@ -268,7 +327,7 @@ function probe() {
           title: clean(t.name()), artist: clean(t.artist()), album: clean(t.album()),
           trackNum: clean(t.trackNumber()), trackCount: '',
           dur: clean(t.duration()), pos: clean(sp.playerPosition()),
-          kind: 'Spotify OGG', artUrl: clean(t.artworkUrl())
+          kind: 'Spotify OGG', artUrl: clean(t.artworkUrl()), filePath: ''
         });
       }
     } catch (e) {}
@@ -285,7 +344,7 @@ function probe() {
           title: clean(t.name()), artist: clean(t.artist()), album: clean(t.album()),
           trackNum: clean(t.trackNumber()), trackCount: clean(t.trackCount()),
           dur: clean(t.duration()), pos: clean(mu.playerPosition()),
-          kind: clean(t.kind()), artUrl: 'apple-music://current'
+          kind: clean(t.kind()), artUrl: 'apple-music://current', filePath: ''
         });
       }
     } catch (e) {}
@@ -302,7 +361,7 @@ function probe() {
           title: title, artist: clean(vx.artist()), album: clean(vx.album()),
           trackNum: '', trackCount: '',
           dur: clean(vx.totalTime()), pos: clean(vx.currentTime()),
-          kind: 'FLAC', artUrl: ''
+          kind: 'FLAC', artUrl: '', filePath: ''
         });
       }
     } catch (e) {}
@@ -312,14 +371,16 @@ function probe() {
     try {
       const vlc = Application('VLC');
       const title = clean(vlc.nameOfCurrentItem());
-      if (title) {
+      let fpath = '';
+      try { fpath = clean(vlc.pathOfCurrentItem()); } catch (e2) {}
+      if (title || fpath) {
         const st = vlc.playing() ? 'playing' : 'paused';
         consider({
           app: 'VLC', state: st,
-          title: title, artist: '', album: '',
+          title: title || fpath, artist: '', album: '',
           trackNum: '', trackCount: '',
           dur: clean(vlc.durationOfCurrentItem()), pos: clean(vlc.currentTime()),
-          kind: 'MP3', artUrl: ''
+          kind: '', artUrl: '', filePath: fpath
         });
       }
     } catch (e) {}
@@ -356,7 +417,7 @@ function probe() {
             best = {
               app: appName, state: 'playing',
               title: song, artist: artist, album: 'Web Player',
-              trackNum: '', trackCount: '', dur: '', pos: '', kind: 'AAC', artUrl: ''
+              trackNum: '', trackCount: '', dur: '', pos: '', kind: 'AAC', artUrl: '', filePath: ''
             };
             break;
           }
@@ -379,7 +440,8 @@ function probe() {
     'DURATION\t' + best.dur,
     'POSITION\t' + best.pos,
     'KIND\t' + best.kind,
-    'ART_URL\t' + best.artUrl
+    'ART_URL\t' + best.artUrl,
+    'FILE_PATH\t' + (best.filePath || '')
   ].join('\n');
 }
 probe();
@@ -426,28 +488,103 @@ fn fetch_macos_artwork(art_url: &str) -> Option<Arc<ArtworkImage>> {
 }
 
 #[cfg(target_os = "macos")]
-fn poll_once(cached_art: &mut Option<(String, Option<Arc<ArtworkImage>>)>) -> Option<NowPlayingTrack> {
+fn poll_once(state: &mut PollState) -> Option<NowPlayingTrack> {
     use std::process::Command;
+
+    use crate::media_tags::{file_url_to_path, probe_local_audio_file, split_artist_and_title, strip_audio_extension};
 
     let out = Command::new("osascript").args(["-l", "JavaScript", "-e", MACOS_JXA_PROBE]).output().ok()?;
     if !out.status.success() {
         return None;
     }
     let text = String::from_utf8_lossy(&out.stdout);
-    let raw = parse_kv_lines(&text)?;
+    let mut raw = parse_kv_lines(&text)?;
     let sampled_at = Instant::now();
-    let track_key = format!("{}|{}|{}|{}", raw.app, raw.title, raw.artist, raw.album);
 
-    let artwork = match cached_art {
-        Some((prev_key, art)) if prev_key == &track_key => art.clone(),
-        _ => {
-            let fetched = if raw.art_url.is_empty() { None } else { fetch_macos_artwork(&raw.art_url) };
-            *cached_art = Some((track_key.clone(), fetched.clone()));
-            fetched
+    // Enrich VLC (or any file-backed player) from local file tags & embedded/folder cover art!
+    let mut local_art: Option<Arc<ArtworkImage>> = None;
+    let mut local_codec: Option<&'static str> = None;
+    if !raw.file_path.is_empty()
+        && let Some(local_path) = file_url_to_path(&raw.file_path)
+    {
+        let cache_key = format!("{}|{}", raw.app, local_path.display());
+        let meta = match &state.cached_local {
+            Some((k, m)) if k == &cache_key => m.clone(),
+            _ => {
+                let probed = probe_local_audio_file(&local_path);
+                state.cached_local = Some((cache_key, probed.clone()));
+                probed
+            }
+        };
+        if let Some(t) = meta.title {
+            raw.title = t;
+        }
+        if raw.artist.is_empty()
+            && let Some(a) = meta.artist
+        {
+            raw.artist = a;
+        }
+        if raw.album.is_empty()
+            && let Some(alb) = meta.album
+        {
+            raw.album = alb;
+        }
+        if raw.track_num.is_none() {
+            raw.track_num = meta.track_number;
+        }
+        if raw.track_count.is_none() {
+            raw.track_count = meta.track_count;
+        }
+        if raw.duration_secs.is_none() {
+            raw.duration_secs = meta.duration_secs;
+        }
+        local_codec = meta.codec;
+        local_art = meta.artwork;
+    }
+
+    // If artist is still blank (e.g. VLC stream or untagged file `"Underworld - Dark & Long.flac"`),
+    // split `"Artist - Title"` and strip any trailing audio extension.
+    if raw.artist.is_empty() {
+        let (_, ext_codec) = strip_audio_extension(&raw.title);
+        if local_codec.is_none() {
+            local_codec = ext_codec;
+        }
+        let (parsed_artist, parsed_title, parsed_num) = split_artist_and_title(&raw.title);
+        if !parsed_title.is_empty() {
+            raw.title = parsed_title;
+        }
+        if !parsed_artist.is_empty() {
+            raw.artist = parsed_artist;
+        }
+        if raw.track_num.is_none() {
+            raw.track_num = parsed_num;
+        }
+    }
+
+    let track_key = format!("{}|{}|{}|{}", raw.app, raw.title, raw.artist, raw.album);
+    let artwork = if local_art.is_some() {
+        local_art
+    } else {
+        match &state.cached_art {
+            Some((prev_key, art)) if prev_key == &track_key => art.clone(),
+            _ => {
+                let fetched = if raw.art_url.is_empty() { None } else { fetch_macos_artwork(&raw.art_url) };
+                state.cached_art = Some((track_key.clone(), fetched.clone()));
+                fetched
+            }
         }
     };
 
-    let codec = Some(infer_codec_badge(if raw.kind.is_empty() { &raw.app } else { &raw.kind }).to_owned());
+    let codec_str = local_codec.unwrap_or_else(|| {
+        if !raw.kind.is_empty() {
+            infer_codec_badge(&raw.kind)
+        } else if raw.app.eq_ignore_ascii_case("VLC") {
+            "MP3"
+        } else {
+            infer_codec_badge(&raw.app)
+        }
+    });
+
     Some(NowPlayingTrack {
         source_app: raw.app,
         title: raw.title,
@@ -455,7 +592,7 @@ fn poll_once(cached_art: &mut Option<(String, Option<Arc<ArtworkImage>>)>) -> Op
         album: raw.album,
         track_number: raw.track_num,
         track_count: raw.track_count,
-        codec,
+        codec: Some(codec_str.to_owned()),
         duration_secs: raw.duration_secs,
         position_secs: raw.position_secs,
         sampled_at,
@@ -466,7 +603,7 @@ fn poll_once(cached_art: &mut Option<(String, Option<Arc<ArtworkImage>>)>) -> Op
 }
 
 // ============================================================================
-// Windows Backend (Native WinRT GlobalSystemMediaTransportControls / SMTC)
+// Windows Backend (WinRT SMTC + Win32 MusicBee/VLC/foobar2000 + WASAPI Sessions)
 // ============================================================================
 
 #[cfg(target_os = "windows")]
@@ -488,8 +625,218 @@ fn read_winrt_thumbnail(
     decode_artwork_bytes(&buf)
 }
 
+/// Query Windows Core Audio (`IAudioSessionManager2`) for the exact set of process IDs
+/// currently outputting active audio (`AudioSessionStateActive`) to the default speakers.
 #[cfg(target_os = "windows")]
-fn poll_once(cached_art: &mut Option<(String, Option<Arc<ArtworkImage>>)>) -> Option<NowPlayingTrack> {
+fn active_wasapi_pids() -> Vec<u32> {
+    use windows::Win32::Media::Audio::{
+        AudioSessionStateActive, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, MMDeviceEnumerator,
+        eConsole, eRender,
+    };
+    use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
+    use windows::core::Interface;
+
+    let mut pids = Vec::new();
+    unsafe {
+        let Ok(enumerator) = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL) else {
+            return pids;
+        };
+        let Ok(device) = enumerator.GetDefaultAudioEndpoint(eRender, eConsole) else {
+            return pids;
+        };
+        let Ok(mgr) = device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else {
+            return pids;
+        };
+        let Ok(sess_enum) = mgr.GetSessionEnumerator() else {
+            return pids;
+        };
+        let count = sess_enum.GetCount().unwrap_or(0);
+        for i in 0..count {
+            let Ok(ctrl) = sess_enum.GetSession(i) else { continue };
+            if ctrl.GetState().ok() == Some(AudioSessionStateActive)
+                && let Ok(ctrl2) = ctrl.cast::<IAudioSessionControl2>()
+                && let Ok(pid) = ctrl2.GetProcessId()
+                && pid != 0
+                && !pids.contains(&pid)
+            {
+                pids.push(pid);
+            }
+        }
+    }
+    pids
+}
+
+#[cfg(target_os = "windows")]
+fn process_exe_basename_lower(pid: u32) -> Option<String> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    };
+    use windows::core::PWSTR;
+
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 512];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len);
+        let _ = CloseHandle(handle);
+        ok.ok()?;
+        let full = String::from_utf16_lossy(&buf[..len as usize]);
+        let base = full.rsplit(['\\', '/']).next()?.to_ascii_lowercase();
+        Some(base)
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn poll_win32_players(state: &mut PollState, active_pids: &[u32]) -> Option<NowPlayingTrack> {
+    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
+    };
+    use windows::core::BOOL;
+
+    use crate::media_tags::{
+        ParsedWindowTrack, probe_local_audio_file, resolve_musicbee_local_file, resolve_vlc_recent_file,
+    };
+
+    struct Candidate {
+        parsed: ParsedWindowTrack,
+        is_playing: bool,
+    }
+
+    unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let out = unsafe { &mut *(lparam.0 as *mut Vec<(u32, String)>) };
+        let text_len = unsafe { GetWindowTextLengthW(hwnd) };
+        if !(4..=500).contains(&text_len) {
+            return BOOL(1);
+        }
+        let mut pid = 0u32;
+        unsafe {
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        }
+        if pid == 0 {
+            return BOOL(1);
+        }
+        let mut buf = vec![0u16; (text_len + 2) as usize];
+        let copied = unsafe { GetWindowTextW(hwnd, &mut buf) };
+        if copied > 0 {
+            let title = String::from_utf16_lossy(&buf[..copied as usize]);
+            out.push((pid, title));
+        }
+        BOOL(1)
+    }
+
+    let mut raw_wins: Vec<(u32, String)> = Vec::with_capacity(64);
+    unsafe {
+        let _ = EnumWindows(Some(enum_cb), LPARAM((&mut raw_wins as *mut Vec<(u32, String)>) as isize));
+    }
+
+    // Cache PID -> basename within this single poll pass so processes with 8 helper windows only open once.
+    let mut pid_cache: Vec<(u32, Option<String>)> = Vec::new();
+    let mut best: Option<Candidate> = None;
+
+    for (pid, win_title) in raw_wins {
+        let exe_opt = if let Some((_, cached)) = pid_cache.iter().find(|(p, _)| *p == pid) {
+            cached.clone()
+        } else {
+            let name = process_exe_basename_lower(pid);
+            pid_cache.push((pid, name.clone()));
+            name
+        };
+        let Some(exe) = exe_opt else { continue };
+        if !matches!(exe.as_str(), "musicbee.exe" | "vlc.exe" | "foobar2000.exe" | "aimp.exe" | "winamp.exe") {
+            continue;
+        }
+        let Some(parsed) = crate::media_tags::parse_player_window_title(&exe, &win_title) else {
+            continue;
+        };
+        let is_playing = active_pids.contains(&pid);
+        if is_playing {
+            best = Some(Candidate { parsed, is_playing: true });
+            break;
+        } else if best.is_none() {
+            best = Some(Candidate { parsed, is_playing: false });
+        }
+    }
+
+    let cand = best?;
+    let mut title = cand.parsed.title;
+    let mut artist = cand.parsed.artist;
+    let mut album = cand.parsed.album;
+    let mut track_number = cand.parsed.track_number;
+    let mut track_count = None;
+    let mut duration_secs = None;
+    let mut codec = cand.parsed.codec;
+    let mut artwork = None;
+
+    // Probe local audio file once per track change for embedded/folder cover art, album, track # & duration!
+    let lookup_key = format!("{}|{}|{}", cand.parsed.app, artist, title);
+    let meta = match &state.cached_local {
+        Some((k, m)) if k == &lookup_key => m.clone(),
+        _ => {
+            let path_opt = match cand.parsed.app {
+                "VLC" => resolve_vlc_recent_file(&title, &artist),
+                "MusicBee" => resolve_musicbee_local_file(&title, &artist),
+                _ => resolve_musicbee_local_file(&title, &artist),
+            };
+            let probed = path_opt.as_deref().map(probe_local_audio_file).unwrap_or_default();
+            state.cached_local = Some((lookup_key, probed.clone()));
+            probed
+        }
+    };
+
+    if let Some(t) = meta.title {
+        title = t;
+    }
+    if artist.is_empty()
+        && let Some(a) = meta.artist
+    {
+        artist = a;
+    }
+    if album.is_empty()
+        && let Some(alb) = meta.album
+    {
+        album = alb;
+    }
+    if track_number.is_none() {
+        track_number = meta.track_number;
+    }
+    if meta.track_count.is_some() {
+        track_count = meta.track_count;
+    }
+    if meta.duration_secs.is_some() {
+        duration_secs = meta.duration_secs;
+    }
+    if let Some(c) = meta.codec {
+        codec = c;
+    }
+    if meta.artwork.is_some() {
+        artwork = meta.artwork;
+    }
+
+    let sampled_at = Instant::now();
+    let track_key = format!("{}|{}|{}|{}", cand.parsed.app, title, artist, album);
+    let position_secs = Some(state.update_elapsed(&track_key, cand.is_playing, duration_secs, sampled_at));
+
+    Some(NowPlayingTrack {
+        source_app: cand.parsed.app.to_owned(),
+        title,
+        artist,
+        album,
+        track_number,
+        track_count,
+        codec: Some(codec.to_owned()),
+        duration_secs,
+        position_secs,
+        sampled_at,
+        is_playing: cand.is_playing,
+        track_key,
+        artwork,
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn poll_smtc(state: &mut PollState) -> Option<NowPlayingTrack> {
     use windows::Media::Control::{
         GlobalSystemMediaTransportControlsSessionManager, GlobalSystemMediaTransportControlsSessionPlaybackStatus,
     };
@@ -542,11 +889,11 @@ fn poll_once(cached_art: &mut Option<(String, Option<Arc<ArtworkImage>>)>) -> Op
     let sampled_at = Instant::now();
     let track_key = format!("{friendly_app}|{title}|{artist}|{album}");
 
-    let artwork = match cached_art {
+    let artwork = match &state.cached_art {
         Some((prev_key, art)) if prev_key == &track_key => art.clone(),
         _ => {
             let fetched = props.Thumbnail().ok().and_then(|t| read_winrt_thumbnail(&t));
-            *cached_art = Some((track_key.clone(), fetched.clone()));
+            state.cached_art = Some((track_key.clone(), fetched.clone()));
             fetched
         }
     };
@@ -568,12 +915,28 @@ fn poll_once(cached_art: &mut Option<(String, Option<Arc<ArtworkImage>>)>) -> Op
     })
 }
 
+#[cfg(target_os = "windows")]
+fn poll_once(state: &mut PollState) -> Option<NowPlayingTrack> {
+    let smtc = poll_smtc(state);
+    if smtc.as_ref().is_some_and(|t| t.is_playing) {
+        return smtc;
+    }
+
+    let active_pids = active_wasapi_pids();
+    let win32 = poll_win32_players(state, &active_pids);
+    if win32.as_ref().is_some_and(|t| t.is_playing) {
+        return win32;
+    }
+
+    smtc.or(win32)
+}
+
 // ============================================================================
 // Linux / Other Unix Fallback (MPRIS via `playerctl`)
 // ============================================================================
 
 #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
-fn poll_once(_cached_art: &mut Option<(String, Option<Arc<ArtworkImage>>)>) -> Option<NowPlayingTrack> {
+fn poll_once(_state: &mut PollState) -> Option<NowPlayingTrack> {
     use std::process::Command;
 
     let out = Command::new("playerctl")
@@ -589,7 +952,6 @@ fn poll_once(_cached_art: &mut Option<(String, Option<Arc<ArtworkImage>>)>) -> O
     }
     let text = String::from_utf8_lossy(&out.stdout);
     let mut raw = parse_kv_lines(&text)?;
-    // MPRIS reports microseconds for mpris:length and position.
     if let Some(d) = raw.duration_secs
         && d > 100_000.0
     {
@@ -665,12 +1027,15 @@ ART_URL\tapple-music://current";
         assert_eq!(parsed.duration_secs, Some(311.4));
         assert_eq!(parsed.track_count, Some(12));
         assert_eq!(infer_codec_badge(&parsed.kind), "ALAC");
+        assert_eq!(infer_codec_badge("DSF audio"), "DSD");
     }
 
     #[test]
     fn maps_windows_aumids_to_clean_player_names() {
         assert_eq!(friendly_windows_app_name("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"), ("Spotify", "OGG"));
         assert_eq!(friendly_windows_app_name("AppleInc.AppleMusicWin_nzyj5cx40ttqa!App"), ("Apple Music", "AAC"));
+        assert_eq!(friendly_windows_app_name("MusicBee.exe"), ("MusicBee", "MP3"));
+        assert_eq!(friendly_windows_app_name("VideoLAN.VLC"), ("VLC", "MP3"));
         assert_eq!(
             friendly_windows_app_name("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic"),
             ("Windows Media Player", "AAC")

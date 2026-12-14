@@ -30,6 +30,7 @@ OPTIONS:
   --frames <N>                               Exit after presenting N frames (or frame index for --snapshot)
   --snapshot <path.png>                      Render a single offscreen PNG frame and exit
   --debug-lose-device-at <N>                 Destroy the GPU device at frame N to exercise recovery
+  --debug-now-playing                        Print detected live Now Playing metadata & audio RMS, then exit
   -h, --help                                 Show this help
 
 ENVIRONMENT:
@@ -69,6 +70,7 @@ pub struct Cli {
     pub frames: Option<u64>,
     pub snapshot: Option<PathBuf>,
     pub lose_device_at: Option<u64>,
+    pub debug_now_playing: bool,
 }
 
 impl Default for Cli {
@@ -89,6 +91,7 @@ impl Default for Cli {
             frames: None,
             snapshot: None,
             lose_device_at: None,
+            debug_now_playing: false,
         }
     }
 }
@@ -172,6 +175,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Option<Cli>, Str
             "--debug-lose-device-at" => {
                 cli.lose_device_at = Some(number("--debug-lose-device-at", &value("--debug-lose-device-at")?)?)
             }
+            "--debug-now-playing" => cli.debug_now_playing = true,
             other => return Err(format!("unknown option `{other}`")),
         }
     }

@@ -4,7 +4,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 NATIVE_DIR="${ROOT_DIR}/native"
-VERSION="1.1.0"
+VERSION="1.1.1"
 APP_NAME="PlayStation Visual Lab"
 ARCH="$(uname -m)"
 DIST_DIR="${ROOT_DIR}/dist"

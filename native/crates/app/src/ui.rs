@@ -71,7 +71,7 @@ pub fn draw(ctx: &egui::Context, controls: &mut Controls, diag: &Diagnostics<'_>
     egui::SidePanel::left("controls").resizable(false).exact_width(330.0).frame(frame).show(ctx, |ui| {
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.heading("PlayStation Visual Lab");
-            ui.label(RichText::new("v1.1 \u{b7} PS3 & PSP Audio Visualiser").weak());
+            ui.label(RichText::new("v1.1.1 \u{b7} PS3 & PSP Audio Visualiser").weak());
             ui.separator();
 
             scene_picker(ui, controls, diag);
@@ -330,7 +330,7 @@ fn music_overlay(ui: &mut egui::Ui, settings: &mut SceneSettings, diag: &Diagnos
         };
         ui.label(RichText::new(summary).small().color(CYAN));
     } else {
-        ui.label(RichText::new("Auto-detects Spotify, Apple Music, WMP, VLC & web players").small().weak());
+        ui.label(RichText::new("Auto-detects MusicBee, VLC, Spotify, Apple Music, WMP & web players").small().weak());
     }
 
     ui.checkbox(&mut settings.overlay_only_when_playing, "Hide overlay when no player is open");

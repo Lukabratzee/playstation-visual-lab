@@ -7,6 +7,7 @@ mod audio_live;
 mod cli;
 mod config;
 mod gpu;
+mod media_tags;
 mod now_playing;
 mod overlay;
 mod snapshot;
@@ -681,6 +682,48 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+
+    // Diagnostic probe mode: verify live OS audio capture + Now Playing metadata detection.
+    if cli.debug_now_playing {
+        let monitor = NowPlayingMonitor::spawn();
+        let (mut src, src_err) = open_source(cli.source);
+        let rate = src.as_ref().map_or(DEFAULT_SAMPLE_RATE, |s| s.sample_rate());
+        let mut analyzer = Analyzer::new(rate);
+        let mut peak_rms = 0.0_f32;
+        for step in 0..16 {
+            std::thread::sleep(Duration::from_millis(120));
+            if let Some(s) = src.as_mut() {
+                let frame = analyzer.analyse_source(s.as_mut(), f64::from(step) * 0.12);
+                peak_rms = peak_rms.max(frame.rms);
+            }
+        }
+        if let Some(err) = src_err {
+            println!("AUDIO_ERROR={err}");
+        } else if let Some(s) = src.as_ref() {
+            println!("AUDIO_SOURCE={} RATE={} PEAK_RMS={peak_rms:.5}", s.name(), s.sample_rate());
+        }
+        match monitor.current() {
+            Some(t) => {
+                let art_dim =
+                    t.artwork.as_ref().map_or_else(|| "none".to_owned(), |a| format!("{}x{}", a.width, a.height));
+                println!(
+                    "NOW_PLAYING app={:?} playing={} title={:?} artist={:?} album={:?} track={:?}/{:?} codec={:?} dur={:?} pos={:?} art={art_dim}",
+                    t.source_app,
+                    t.is_playing,
+                    t.title,
+                    t.artist,
+                    t.album,
+                    t.track_number,
+                    t.track_count,
+                    t.codec,
+                    t.duration_secs,
+                    t.position_secs,
+                );
+            }
+            None => println!("NOW_PLAYING none"),
+        }
+        return ExitCode::SUCCESS;
+    }
 
     // Offscreen deterministic PNG snapshot mode (no window required).
     if let Some(ref snapshot_path) = cli.snapshot {

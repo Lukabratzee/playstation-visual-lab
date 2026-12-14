@@ -1,4 +1,4 @@
-# PlayStation Visual Lab — v1.1.0
+# PlayStation Visual Lab — v1.1.1
 
 A standalone, cross-platform (**macOS Metal** + **Windows Vulkan / DX12**) native Rust + `wgpu` + WGSL + `egui` + `cpal` audio visualiser celebrating the **PlayStation 3 XMB** and **PlayStation Portable (6.61 Visual Player)** music visualisers — complete with console theme colours, date & time-of-day brightness, and live zero-setup **PS3 XMB** & **PSP 6.61** "Now Playing" overlays.
 
@@ -33,7 +33,8 @@ Press **`O`** anytime (or choose from **Music Overlay** in the left panel) to sw
 - **`PSP 6.61 Overlay`** — Translucent top album bar (`♫ Album` + `(Track/Total)`), live square album cover (or `[Track #]` badge), divider rule, `[AAC]` / `[ALAC]` / `[MP3]` / `[OGG]` codec pill, and bottom `▶` + split royal-blue/white timer + progress bar.
 - **`Off`** — Clean visualiser only.
 
-Automatically detects active playback & cover art from **Apple Music, Spotify, Windows Media Player, VLC, VOX, foobar2000, TIDAL**, and web players (`YouTube Music`, `Spotify Web`, `Apple Music Web`, `SoundCloud`) via native WinRT `GlobalSystemMediaTransportControls` on Windows and non-intrusive JXA on macOS.
+Automatically detects active playback & cover art from **MusicBee, VLC, Apple Music, Spotify, Windows Media Player, VOX, foobar2000, AIMP, Winamp, TIDAL**, and web players (`YouTube Music`, `Spotify Web`, `Apple Music Web`, `SoundCloud`) via native WinRT `GlobalSystemMediaTransportControls` + Win32 / WASAPI active-session detection on Windows (so **MusicBee** and desktop **VLC 3.x** work out-of-the-box with zero plugins, including embedded MP3/M4A/FLAC/DSF tags & cover art) and non-intrusive JXA + local file tag/cover probing on macOS.
+> **Note for MusicBee / audiophile DAC users on Windows:** Use **DirectSound** or **WASAPI (Shared)** output in MusicBee (default) so Windows WASAPI loopback can tap the audio mix; `WASAPI (Exclusive)` / `ASIO` bypasses the OS mixer. All 16-bit, 24-bit, 32-bit integer, and 32/64-bit float output devices (stereo and 5.1/7.1 surround) are supported.
 
 ---
 
@@ -46,7 +47,7 @@ Requires Rust 1.91+ (`rustup`) and `ffmpeg`:
 ```
 Produces:
 - `dist/PlayStation Visual Lab.app`
-- `dist/PlayStation-Visual-Lab-v1.1.0-macOS-arm64.dmg`
+- `dist/PlayStation-Visual-Lab-v1.1.1-macOS-arm64.dmg`
 
 ### Windows x64 (Single-File Standalone `.exe` + `.zip`)
 Requires Rust 1.91+ (`rustup` with MSVC toolchain):
@@ -55,7 +56,7 @@ powershell -ExecutionPolicy Bypass -File .\tools\package-windows.ps1
 ```
 Produces:
 - `dist\PlayStation Visual Lab.exe` (100% self-contained single-file GUI executable — all shaders and 4K Earth textures are embedded, with zero console popup window when double-clicked)
-- `dist\PlayStation-Visual-Lab-v1.1.0-Windows-x64.zip`
+- `dist\PlayStation-Visual-Lab-v1.1.1-Windows-x64.zip`
 
 ### Development & Test Suite
 ```sh

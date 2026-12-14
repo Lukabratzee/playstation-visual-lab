@@ -1,70 +1,114 @@
-# PlayStation Visual Lab — v1.1.1
+# PlayStation Visual Lab
 
-A standalone, cross-platform (**macOS Metal** + **Windows Vulkan / DX12**) native Rust + `wgpu` + WGSL + `egui` + `cpal` audio visualiser celebrating the **PlayStation 3 XMB** and **PlayStation Portable (6.61 Visual Player)** music visualisers — complete with console theme colours, date & time-of-day brightness, and live zero-setup **PS3 XMB** & **PSP 6.61** "Now Playing" overlays.
+**A standalone, zero-setup PlayStation 3 (XMB) & PlayStation Portable (6.61 Visual Player) real-time music visualiser for macOS and Windows.**
 
-> **Provenance:** All shaders, Rust source, procedural iconography, and NASA/NOAA public-domain Earth textures are independently authored under the MIT licence. Zero Sony firmware, RPCS3, or PPSSPP code or assets are shipped.
+Built natively in **Rust + `wgpu` (Metal / Vulkan / DX12) + WGSL + `egui` + `cpal`**, PlayStation Visual Lab recreates all **3 PS3 XMB** and **7 PSP 6.61** music visualisers at 60+ FPS — complete with console theme colours, real-time month & time-of-day lighting, authentic **PSP-1000/2000 LCD ghosting**, and live **PS3 XMB** & **PSP 6.61 "Now Playing" overlays** that connect automatically to your music player with **zero API keys, zero plugins, and zero virtual audio drivers**.
+
+[![Latest Release: v1.1.1](https://img.shields.io/badge/release-v1.1.1-0066cc?style=for-the-badge)](https://github.com/Lukabratzee/playstation-visual-lab/releases/tag/v1.1.1)
+[![Platform: macOS & Windows](https://img.shields.io/badge/platform-macOS%2014.2%2B%20%7C%20Windows%2010%2F11-222222?style=for-the-badge)](https://github.com/Lukabratzee/playstation-visual-lab/releases/latest)
+[![Engine: Rust + wgpu](https://img.shields.io/badge/engine-Rust%20%2B%20wgpu-dea584?style=for-the-badge)](#building-from-source)
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-2ea44f?style=for-the-badge)](#clean-room-provenance--licence)
 
 ---
 
-## Included Visualisers (10 Total)
+## Download Latest Release (`v1.1.1`)
+
+Grab the ready-to-run standalone build for your OS from the **[v1.1.1 Releases Page](https://github.com/Lukabratzee/playstation-visual-lab/releases/tag/v1.1.1)**:
+
+| Platform | Download | Setup & Notes |
+|---|---|---|
+| **macOS** *(Apple Silicon, macOS 14.2+)* | **[`PlayStation-Visual-Lab-v1.1.1-macOS-arm64.dmg`](https://github.com/Lukabratzee/playstation-visual-lab/releases/download/v1.1.1/PlayStation-Visual-Lab-v1.1.1-macOS-arm64.dmg)** | Open the `.dmg` and drag **PlayStation Visual Lab** to `Applications`. Uses macOS Core Audio Process Tap directly — **no BlackHole or virtual loopback cable required**. |
+| **Windows 10 / 11** *(64-bit, Portable `.exe`)* | **[`PlayStation-Visual-Lab-v1.1.1-Windows-x64.exe`](https://github.com/Lukabratzee/playstation-visual-lab/releases/download/v1.1.1/PlayStation-Visual-Lab-v1.1.1-Windows-x64.exe)** | **100% single-file standalone app** (no installer needed — all shaders and 4K Earth textures are embedded). Just double-click and play music. |
+| **Windows 10 / 11** *(64-bit, `.zip`)* | **[`PlayStation-Visual-Lab-v1.1.1-Windows-x64.zip`](https://github.com/Lukabratzee/playstation-visual-lab/releases/download/v1.1.1/PlayStation-Visual-Lab-v1.1.1-Windows-x64.zip)** | Zipped copy of `PlayStation Visual Lab.exe` for easier archiving/sharing. |
+
+> **macOS First-Launch Gatekeeper Tip:** Because the `.app` is ad-hoc signed without an Apple Developer subscription, if macOS says the app cannot be verified on first open, **Right-Click (or Control-Click) `PlayStation Visual Lab.app` → Open** once (or click *Open Anyway* under *System Settings → Privacy & Security*).
+
+---
+
+## Visualiser Showcase
+
+| **PS3 · Gaia (`Blazing Glint Fly-By`) + PS3 XMB Overlay** | **PS3 · Gaia (`Diamond-Ring Sunrise`) + PS3 XMB Overlay** |
+| :---: | :---: |
+| ![PS3 Gaia Solar Glint Fly-By](docs/images/ps3-gaia-flyby.jpg) | ![PS3 Gaia Diamond-Ring Sunrise](docs/images/ps3-gaia-sunrise.jpg) |
+| **PS3 · XMB Waves (`Purple Theme`) + PS3 XMB Overlay** | **PSP · Oscilloscope (Mode 4, 20-Frame Phosphor Web) + PSP 6.61 HUD** |
+| ![PS3 XMB Waves](docs/images/ps3-xmb-waves.jpg) | ![PSP Mode 4 Oscilloscope](docs/images/psp-oscilloscope.jpg) |
+| **PSP · Dot Spectrum (Mode 2, Falling Peak-Hold & LCD Trail)** | **PSP · Particle Nebula (Mode 3, Bokeh Cloud LCD Persistence)** |
+| ![PSP Mode 2 Dot Spectrum](docs/images/psp-dot-spectrum.jpg) | ![PSP Mode 3 Particle Nebula](docs/images/psp-nebula.jpg) |
+
+---
+
+## What It Connects To (Zero API Keys · Zero Plugins · Zero Virtual Cables)
+
+Just open **PlayStation Visual Lab** and play music in your favourite desktop or web player. It automatically taps your system audio output **and** detects active track metadata & album artwork in real time.
+
+### Supported Music Players & Streaming Apps
+
+| Music Player / Source | Windows 10 / 11 | macOS 14.2+ | Live Audio Reaction | Track / Artist / Album | Live Cover Art & Codec Badge |
+|---|:---:|:---:|:---:|:---:|:---:|
+| **Apple Music** *(Desktop App)* | ✅ | ✅ | ✅ | ✅ | ✅ (`[ALAC]` / `[AAC]`) |
+| **Spotify** *(Desktop App)* | ✅ | ✅ | ✅ | ✅ | ✅ (`[OGG]`) |
+| **MusicBee** *(3.x Classic & Store — **no plugin needed**)* | ✅ | — | ✅ | ✅ | ✅ (`[FLAC]` / `[DSD]` / `[MP3]` / `[AAC]`) |
+| **VLC Media Player** *(3.x / 4.x Desktop)* | ✅ | ✅ | ✅ | ✅ | ✅ (`[FLAC]` / `[ALAC]` / `[MP3]` / `[AAC]` / `[OGG]`) |
+| **Windows Media Player** *(Modern & Legacy)* | ✅ | — | ✅ | ✅ | ✅ |
+| **foobar2000** | ✅ | — | ✅ | ✅ | ✅ (`[FLAC]` / `[MP3]`) |
+| **VOX Music Player** | — | ✅ | ✅ | ✅ | ✅ (`[FLAC]`) |
+| **AIMP / Winamp** | ✅ | — | ✅ | ✅ | ✅ |
+| **TIDAL** *(Desktop App)* | ✅ | — | ✅ | ✅ | ✅ (`[FLAC]`) |
+| **YouTube Music / Spotify Web / Apple Music Web / SoundCloud** *(Chrome, Edge, Firefox, Safari, Brave, Arc)* | ✅ | ✅ | ✅ | ✅ | ✅ *(SMTC artwork on Windows)* |
+| **Any Other App, Game, DAW, or Desktop Audio** | ✅ | ✅ | ✅ *(100% System Audio)* | Live uptime HUD | Procedural PS3 / PSP icon |
+| **External Turntable, Mixer, Synth, or Microphone** | ✅ | ✅ | ✅ *(Select `Microphone / Line-in`)* | Live uptime HUD | Procedural PS3 / PSP icon |
+
+### Audio & DAC Capabilities
+- **Strict System Audio vs. Microphone Isolation:**
+  - **`Live: System Audio (Music / Desktop)`** *(default)* captures **only** pure digital desktop playback (macOS Core Audio Global Process Tap on macOS 14.2+; WASAPI output loopback on Windows). When you pause your music, visualisers drop cleanly to true silence — **it never falls back to your webcam, AirPods, or headset microphone**.
+  - **`Live: Microphone / Line-in`** is available as a separate explicit input option when you want to visualise external hardware, vinyl turntables, DJ mixers, or room audio.
+- **Audiophile DAC & Surround Compatibility:** Supports **16-bit, 24-bit, and 32-bit integer PCM** (`I16` / `U16` / `I32`), **32-bit & 64-bit float** (`F32` / `F64`), and unattenuated **stereo + 5.1 / 7.1 surround** mixdown.
+  - *Tip for MusicBee / Foobar audiophile setups on Windows:* Keep your player output set to **DirectSound** or **WASAPI (Shared)** (the default) so Windows loopback can hear the mix; `WASAPI (Exclusive)` and `ASIO` bypass the OS audio engine entirely.
+- **Built-In Local Tag & Cover-Art Reader:** For standalone players like **MusicBee** and **VLC**, `psvl` includes a zero-dependency parser for **MP3 (`ID3v2` / `APIC`)**, **M4A / MP4 (`ilst` / `covr`, distinguishing `ALAC` vs `AAC`)**, **FLAC (`VORBIS_COMMENT` / `METADATA_BLOCK_PICTURE`)**, **DSD (`.dsf` / `.dff`)**, and album-folder artwork (`cover.jpg`, `folder.jpg`, `front.jpg`).
+
+---
+
+## Included Visualisers (All 10 PS3 & PSP Modes)
 
 ### PlayStation 3 (`XMB Music Player`)
-1. **PS3 · XMB Waves (`ps3/xmb-waves`)** — Dual translucent 3D silk ribbons + bokeh sparkles with authentic PS3 Original monthly palette & time-of-day brightness curve.
-2. **PS3 · Canyon (`ps3/canyon`)** — 155-second multi-chapter procedural demoscene loop (cobalt ocean valley, silvery snow, pale-sky rushing violet shards & star-sparks, emerald aurora ridges, bronze dunes, and motion-streaked olive hill dome).
-3. **PS3 · Gaia (`ps3/gaia`)** — 3D ray-traced Earth with all **8 sweeping ~64-second RPCS3 orbital animation cycles** (orbital phase eclipse, left-to-right solar-glint fly-by, diamond-ring sunrise, low-orbit cyclone dawn, earthrise, lunar corona, Pacific pass, and twilight space approach; `Auto Cycle` + manual `C`/`V` selection) and instant toggle between **`PS3 Classic`** (authentic RSX sun-angle transmittance, 3D bump-embossed clouds, diamond-ring sunrise corona, and grazing HDR bloom) and **`High-Res (4K)`** (4K NASA Blue Marble + night city lights).
+1. **PS3 · XMB Waves (`ps3/xmb-waves`)**
+   Silky dual-layer translucent 3D ribbons and drifting bokeh sparkles over the measured PS3 XMB backdrop, following the authentic monthly colour table and 24-hour day/sunset/night brightness curve in `Original` theme mode.
+2. **PS3 · Canyon (`ps3/canyon`)**
+   PS3 Music Visualiser #2 — a 155-second multi-chapter procedural demoscene flight sweeping seamlessly across cobalt ocean valleys, silvery snow peaks, rushing pale-sky violet shards & star-sparks, emerald aurora ridges, bronze desert dunes, and motion-streaked olive hills.
+3. **PS3 · Gaia (`ps3/gaia`)**
+   PS3 Music Visualiser #3 — 3D perspective ray-traced Earth matched against continuous multi-minute RPCS3 reference captures:
+   - **All 8 Sweeping ~64-Second PS3 Orbital Sequences** (`Auto Cycle` tours all 8 without repeats, or press **`C` / `V`** to select any sequence manually):
+     1. *Orbital Phase Eclipse* (Full daylight globe → Gibbous → Half → razor-thin golden-cyan crescent)
+     2. *Blazing Glint Fly-By* (Left-edge entry → full-height center solar glint pass → right-edge exit)
+     3. *Diamond-Ring Sunrise* (White-sapphire solar orb rising at 12 o'clock over a copper → amber → white horizon arc)
+     4. *Low-Orbit Cyclone Dawn* (Close curved limb rolling from dark twilight into dusty-rose cyclone sunrise)
+     5. *Earthrise Horizon* · 6. *Lunar Eclipse & Corona* · 7. *Close Pacific Glint Pass* · 8. *Twilight Space Approach*
+   - **Dual Visual Styles:** Instant toggle between **`PS3 Classic`** (authentic RSX sun-angle transmittance, 3D bump-embossed stratocumulus clouds, coral-peach specular HDR glint, and subtle night-side amber bokeh) and **`High-Res (4K)`** (true-colour NASA Blue Marble + crisp NOAA night city-light networks).
 
-### PlayStation Portable (`PSP 6.61 Visual Player` + PSP-1000/2000 LCD Ghosting)
-All 7 PSP visualisers run through an authentic **`Rgba16Float` PSP LCD Ghosting & Framebuffer Persistence** engine (`G` to toggle or adjust via slider) modelling asymmetric PSP-1000/2000 Sharp ASV TFT pixel relaxation and per-mode firmware trails:
-4. **PSP · Wave (`psp/wave`)** — Classic PSP XMB wave ribbon reactive to live audio with soft LCD motion fade.
-5. **PSP · Dot Spectrum (`psp/dot-spectrum`)** — 12×14 glowing LED matrix analyser with falling orange peak-hold dots and decaying trails.
-6. **PSP · Particle Nebula (`psp/nebula`)** — Hardware-instanced 560-sprite additive bokeh cloud nebula with liquid LCD persistence.
-7. **PSP · Oscilloscope (`psp/oscilloscope`)** — Single live phosphor audio waveform painting a ~20-frame 3D web of decaying historical echoes across cycling emerald/amber/aqua/orchid hues.
-8. **PSP · Retro Bars (`psp/bars`)** — 30-column centre-baseline block spectrum on silver-grey with cycling PSP palettes and multi-step fading translucent ghost blocks.
-9. **PSP · Green Curl (`psp/green-curl`)** — Acrobatic 3D double-strand glowing bead curl with comet afterimage trails.
-10. **PSP · Parchment (`psp/paper-ripple`)** — Warm handmade parchment with lingering hair-thin calligraphic sepia pen flourishes.
+### PlayStation Portable (`PSP 6.61 Visual Player` + PSP LCD Ghosting Engine)
+Every PSP visualiser runs through an authentic **`Rgba16Float` PSP-1000 / PSP-2000 LCD Ghosting & Framebuffer Persistence** post-processor (press **`G`** to toggle or fine-tune with the *PSP LCD ghosting* slider) plus optional **`480×272` / 16-bit (5-6-5) Retro Pixel Mode (`P`)**:
 
----
-
-## Live "Now Playing" Overlays (Zero API Keys / Zero Setup)
-
-Press **`O`** anytime (or choose from **Music Overlay** in the left panel) to switch between:
-- **`Auto (Match Console)`** — Automatically displays the **PS3 XMB** bottom-left overlay on PS3 scenes and the **PSP 6.61** top/bottom HUD on PSP scenes.
-- **`PS3 XMB Overlay`** — Bottom-left square album cover (or procedural 3D satin-silver PS3 music-note tile) + `Track Title` and `Artist / Album`.
-- **`PSP 6.61 Overlay`** — Translucent top album bar (`♫ Album` + `(Track/Total)`), live square album cover (or `[Track #]` badge), divider rule, `[AAC]` / `[ALAC]` / `[MP3]` / `[OGG]` codec pill, and bottom `▶` + split royal-blue/white timer + progress bar.
-- **`Off`** — Clean visualiser only.
-
-Automatically detects active playback & cover art from **MusicBee, VLC, Apple Music, Spotify, Windows Media Player, VOX, foobar2000, AIMP, Winamp, TIDAL**, and web players (`YouTube Music`, `Spotify Web`, `Apple Music Web`, `SoundCloud`) via native WinRT `GlobalSystemMediaTransportControls` + Win32 / WASAPI active-session detection on Windows (so **MusicBee** and desktop **VLC 3.x** work out-of-the-box with zero plugins, including embedded MP3/M4A/FLAC/DSF tags & cover art) and non-intrusive JXA + local file tag/cover probing on macOS.
-> **Note for MusicBee / audiophile DAC users on Windows:** Use **DirectSound** or **WASAPI (Shared)** output in MusicBee (default) so Windows WASAPI loopback can tap the audio mix; `WASAPI (Exclusive)` / `ASIO` bypasses the OS mixer. All 16-bit, 24-bit, 32-bit integer, and 32/64-bit float output devices (stereo and 5.1/7.1 surround) are supported.
+4. **PSP · Wave (`psp/wave` — Mode 1)** — Layered translucent sine-wave sheets tinted by the active PSP theme colour with soft LCD motion persistence.
+5. **PSP · Dot Spectrum (`psp/dot-spectrum` — Mode 2)** — 12×14 glowing cyan-to-amber LED matrix analyser with **falling orange peak-hold dots** and decaying LCD trails (drops cleanly to zero lit dots on silence in `Enhanced` mode).
+6. **PSP · Particle Nebula (`psp/nebula` — Mode 3)** — Hardware-instanced 560-sprite 3D spiral bokeh cloud vortex (`<0.15 ms/frame` at 4K) with liquid emerald-and-cream LCD afterimages.
+7. **PSP · Oscilloscope (`psp/oscilloscope` — Mode 4)** — Draws a single razor-crisp live phosphor audio waveform per frame while accumulating ~20 decaying historical frame echoes into PSP Mode 4's signature **3D almond phosphor web**, cycling smoothly across emerald-green, golden-amber, aqua, and orchid hues.
+8. **PSP · Retro Bars (`psp/bars` — Mode 5)** — 30-column symmetrical square-block spectrum on a `#C8C8C8` silver-grey canvas with cycling PSP palettes (rose-taupe, forest emerald, slate) and multi-step fading translucent ghost blocks.
+9. **PSP · Green Curl (`psp/green-curl` — Mode 6)** — Acrobatic figure-8 double-strand of glowing neon beads dancing across olive-green (`#889802`) with warm LCD comet trails.
+10. **PSP · Parchment (`psp/paper-ripple` — Mode 7)** — Official PSP 6.61 Mode 7 warm terracotta handmade parchment with lingering, open-ended calligraphic sepia pen flourishes.
 
 ---
 
-## Building & Packaging Standalone Installers
+## Switchable Console "Now Playing" Overlays & Theme Colours
 
-### macOS (`.app` Bundle + Drag-to-Applications `.dmg`)
-Requires Rust 1.91+ (`rustup`) and `ffmpeg`:
-```sh
-./tools/package-macos-dmg.sh
-```
-Produces:
-- `dist/PlayStation Visual Lab.app`
-- `dist/PlayStation-Visual-Lab-v1.1.1-macOS-arm64.dmg`
+### Console Music Overlays (Press `O`)
+- **`Auto (Match Console)`** *(default)* — Shows the **PS3 XMB** overlay on PS3 visualisers and the **PSP 6.61** HUD on PSP visualisers.
+- **`PS3 XMB Overlay`** — Bottom-left square album cover art (or procedural 3D satin-silver PS3 music-note tile) + crisp shadowed `Track Title` and `Artist / Album`.
+- **`PSP 6.61 Overlay`** — Full-width translucent top header (`♫ Album` + `(Track/Total)`), square album cover (or `[Track #]` badge), horizontal rule, `[FLAC]` / `[ALAC]` / `[DSD]` / `[AAC]` / `[MP3]` / `[OGG]` codec pill, and bottom `▶` / `⏸` transport + split royal-blue/white elapsed timer & progress bar.
+- **`Off`** — Pure unobstructed visualiser canvas.
 
-### Windows x64 (Single-File Standalone `.exe` + `.zip`)
-Requires Rust 1.91+ (`rustup` with MSVC toolchain):
-```powershell
-powershell -ExecutionPolicy Bypass -File .\tools\package-windows.ps1
-```
-Produces:
-- `dist\PlayStation Visual Lab.exe` (100% self-contained single-file GUI executable — all shaders and 4K Earth textures are embedded, with zero console popup window when double-clicked)
-- `dist\PlayStation-Visual-Lab-v1.1.1-Windows-x64.zip`
-
-### Development & Test Suite
-```sh
-cd native
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
-cargo run --release
-```
+### Console Theme Colours (Press `↑` / `↓`)
+- **`Original` (Date & Time Aware)** — Matches the real PS3 & PSP monthly colours (January–December) plus PS3's real-time hour-of-day brightness curve (with optional Month & Hour preview sliders in the side panel).
+- **12 Fixed Console Swatches** — `Silver`, `Gold`, `Light Green`, `Pink`, `Green`, `Violet`, `Teal`, `Blue`, `Purple`, `Amber`, `Brown`, and `Red`. Selecting any theme colour immediately overrides ad-hoc hue shifts across all 10 scenes, and **Reset to Defaults (`Backspace`)** restores factory visual settings in one click.
 
 ---
 
@@ -72,20 +116,62 @@ cargo run --release
 
 | Key | Action |
 |---|---|
-| `←` / `→` or `1`–`9`, `0` | Previous / Next visualiser (or jump directly to 1–10) |
-| `↑` / `↓` | Previous / Next console theme colour (resets ad-hoc hue shift) |
-| `C` / `V` | Next / Previous Gaia orbital camera angle |
-| `O` | Cycle Now Playing overlay (`Auto` → `PS3 XMB` → `PSP 6.61` → `Off`) |
-| `F` / `Esc` | Toggle borderless fullscreen |
-| `H` | Show / Hide control panel |
-| `M` | Toggle `Authentic` / `Enhanced` audio reactivity |
-| `P` | Toggle PSP `480×272` / 16-bit retro pixel mode |
-| `G` | Toggle PSP LCD ghosting & temporal trail (`0.65` / `Off`) |
-| `[` / `]` | Decrease / Increase audio input gain |
-| `Space` / `R` | Pause / Restart animation |
-| `Backspace` | Reset visual & colour settings to factory defaults |
+| `←` / `→` *(or `1`–`9`, `0`)* | Previous / Next visualiser *(or jump directly to visualiser 1–10)* |
+| `↑` / `↓` | Previous / Next console Theme Colour *(resets ad-hoc hue shift)* |
+| `C` / `V` | Next / Previous **Gaia** orbital animation sequence (`Auto` / `1`–`8`) |
+| `O` | Cycle **Now Playing** overlay (`Auto` → `PS3 XMB` → `PSP 6.61` → `Off`) |
+| `F` / `Esc` | Toggle borderless fullscreen *(mouse cursor auto-hides after 2 s when panel is hidden)* |
+| `H` | Show / Hide the left control & diagnostics panel |
+| `G` | Toggle **PSP LCD ghosting & temporal persistence** (`0.65` / `Off`) |
+| `P` | Toggle **PSP `480×272` / 16-bit retro pixel mode** |
+| `M` | Toggle **`Enhanced`** (audio-reactive) / **`Authentic`** fidelity mode |
+| `[` / `]` | Decrease / Increase audio input sensitivity (gain) |
+| `Space` / `R` | Pause *(freezes PSP phosphor trails in place)* / Restart animation |
+| `Backspace` | Reset all visual & colour settings to factory defaults |
 
 ---
 
-## Legacy Browser Prototype (`v0.1`)
-The original zero-dependency WebGL2 prototype remains available in `web/` (`npm start` → `http://127.0.0.1:4173`, `npm test`). See `docs/ARCHITECTURE.md` and `docs/EMULATOR_ACCURACY.md` for research notes.
+## Release History
+
+- **[`v1.1.1`](https://github.com/Lukabratzee/playstation-visual-lab/releases/tag/v1.1.1)** — Added zero-plugin Windows **MusicBee** & desktop **VLC 3.x** detection (`EnumWindows` + WASAPI `IAudioSessionManager2` active-stream tracking), pure-Rust local tag & embedded/folder cover-art reader (`MP3`, `M4A/ALAC/AAC`, `FLAC`, `DSF/DSD`) for MusicBee and macOS/Windows VLC, and 24/32-bit integer (`I32`) + 5.1/7.1 surround audio capture support.
+- **[`v1.1.0`](https://github.com/Lukabratzee/playstation-visual-lab/releases/tag/v1.1.0)** — Overhauled **PS3 Gaia** with all 8 sweeping ~64-second RPCS3 orbital sequences & sun-elevation RSX grading, added the **`Rgba16Float` PSP-1000/2000 LCD Ghosting & Framebuffer Persistence** engine (`G`), upgraded **PSP Mode 4 Oscilloscope** to a real ~20-frame decaying phosphor web, and added falling orange peak-hold dots to **PSP Mode 2 Dot Spectrum**.
+- **[`v1.0.0`](https://github.com/Lukabratzee/playstation-visual-lab/releases/tag/v1.0.0)** — Initial cross-platform standalone macOS (Metal) & Windows (Vulkan/DX12) release with all 10 PS3 & PSP visualisers, zero-driver macOS Core Audio Process Tap & Windows WASAPI loopback strictly separated from microphone input, and switchable PS3 XMB & PSP 6.61 Now Playing overlays.
+
+---
+
+## Building from Source
+
+### Prerequisites
+- **Rust `1.91+`** via [`rustup`](https://rustup.rs/)
+  - **macOS:** Xcode Command Line Tools (`xcode-select --install`) + `ffmpeg` (used by `package-macos-dmg.sh` to composite the `.icns` app icon)
+  - **Windows 10 / 11 (x64):** Rust MSVC toolchain (`x86_64-pc-windows-msvc`) with Visual Studio C++ Build Tools
+
+### Run, Test & Package
+```sh
+# Run the test suite (unit tests + headless GPU shader & persistence verification) and strict linter
+cd native
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+
+# Launch directly in release mode
+cargo run --release -p psvl-app
+```
+
+**Package standalone installers:**
+```sh
+# macOS (.app bundle + drag-to-Applications .dmg in dist/)
+./tools/package-macos-dmg.sh
+```
+```powershell
+# Windows x64 (standalone single-file .exe + .zip in dist\)
+powershell -ExecutionPolicy Bypass -File .\tools\package-windows.ps1
+```
+
+*(The original `v0.1` zero-dependency browser WebGL2 study also remains available in [`web/`](web/) via `npm start`, alongside architecture and emulator measurement notes in [`docs/`](docs/).)*
+
+---
+
+## Clean-Room Provenance & Licence
+
+Released under the **[MIT Licence](native/Cargo.toml)**.
+All WGSL shaders, Rust rendering/audio/metadata code, procedural console icons, and public-domain NASA Blue Marble / MODIS / NOAA Earth textures ([`PROVENANCE.md`](native/crates/scenes/assets/PROVENANCE.md)) are independently authored clean-room implementations. **Zero** Sony PlayStation firmware binaries (`earth.qrc`, `.rco`, `.prx`), **zero** RPCS3 or PPSSPP GPL code, and **zero** proprietary console assets are included or required.

@@ -266,9 +266,15 @@ unsafe fn try_open_backend(
         force_fallback_adapter: false,
     }))?;
     let info = adapter.get_info();
-    let (device, queue) = pollster::block_on(
-        adapter.request_device(&wgpu::DeviceDescriptor { label: Some("psvl tv device"), ..Default::default() }),
-    )?;
+    let adapter_limits = adapter.limits();
+    let required_limits = wgpu::Limits::downlevel_webgl2_defaults()
+        .using_resolution(adapter_limits.clone())
+        .using_alignment(adapter_limits);
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        label: Some("psvl tv device"),
+        required_limits,
+        ..Default::default()
+    }))?;
     device.on_uncaptured_error(Arc::new(|error| eprintln!("[psvl-tv wgpu] uncaptured error: {error}")));
 
     let caps = surface.get_capabilities(&adapter);

@@ -337,7 +337,10 @@ public final class PsvlTvActivity extends Activity
             AudioDeviceInfo[] inputs = am.getDevices(AudioManager.GET_DEVICES_INPUTS);
             for (AudioDeviceInfo dev : inputs) {
                 int type = dev.getType();
-                if (type == AudioDeviceInfo.TYPE_TELEPHONY || type == AudioDeviceInfo.TYPE_REMOTE_SUBMIX) {
+                if (type == AudioDeviceInfo.TYPE_TELEPHONY
+                        || type == AudioDeviceInfo.TYPE_REMOTE_SUBMIX
+                        || type == AudioDeviceInfo.TYPE_TV_TUNER
+                        || type == AudioDeviceInfo.TYPE_FM_TUNER) {
                     continue;
                 }
                 if (anyInput == null) {
@@ -371,16 +374,30 @@ public final class PsvlTvActivity extends Activity
                 }
                 return;
             }
-            float[] buf = new float[1024];
+            float[] floatBuf = new float[1024];
+            short[] shortBuf = new short[1024];
+            boolean isFloat = (recorder.getAudioFormat() == AudioFormat.ENCODING_PCM_FLOAT);
             try {
                 recorder.startRecording();
                 nativeSetCaptureStatus(devName);
                 while (mAudioThreadRunning) {
-                    int n = recorder.read(buf, 0, buf.length, AudioRecord.READ_BLOCKING);
-                    if (n > 0) {
-                        nativePushPcm(buf, n, recorder.getSampleRate(), devName);
-                    } else if (n < 0) {
-                        break;
+                    if (isFloat) {
+                        int n = recorder.read(floatBuf, 0, floatBuf.length, AudioRecord.READ_BLOCKING);
+                        if (n > 0) {
+                            nativePushPcm(floatBuf, n, recorder.getSampleRate(), devName);
+                        } else if (n < 0) {
+                            break;
+                        }
+                    } else {
+                        int n = recorder.read(shortBuf, 0, shortBuf.length);
+                        if (n > 0) {
+                            for (int i = 0; i < n; i++) {
+                                floatBuf[i] = shortBuf[i] * (1.0f / 32768.0f);
+                            }
+                            nativePushPcm(floatBuf, n, recorder.getSampleRate(), devName);
+                        } else if (n < 0) {
+                            break;
+                        }
                     }
                 }
             } catch (Throwable t) {
@@ -398,38 +415,44 @@ public final class PsvlTvActivity extends Activity
     }
 
     private AudioRecord openBestMicAudioRecord(AudioDeviceInfo preferredDevice) {
-        int minBytes = AudioRecord.getMinBufferSize(
-                SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_FLOAT);
-        if (minBytes <= 0) {
-            minBytes = SAMPLE_RATE * 4;
-        }
-        int bufferBytes = Math.max(minBytes * 2, 8192);
-
-        // Try UNPROCESSED first (flat music response without voice AGC), then VOICE_RECOGNITION, then MIC.
         int[] sources = new int[]{
                 MediaRecorder.AudioSource.UNPROCESSED,
                 MediaRecorder.AudioSource.VOICE_RECOGNITION,
                 MediaRecorder.AudioSource.MIC
         };
-        for (int src : sources) {
-            try {
-                AudioRecord rec = new AudioRecord.Builder()
-                        .setAudioSource(src)
-                        .setAudioFormat(new AudioFormat.Builder()
-                                .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
-                                .setSampleRate(SAMPLE_RATE)
-                                .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
-                                .build())
-                        .setBufferSizeInBytes(bufferBytes)
-                        .build();
-                if (rec.getState() == AudioRecord.STATE_INITIALIZED) {
-                    if (preferredDevice != null) {
-                        rec.setPreferredDevice(preferredDevice);
-                    }
-                    return rec;
+        int[] encodings = new int[]{
+                AudioFormat.ENCODING_PCM_FLOAT,
+                AudioFormat.ENCODING_PCM_16BIT
+        };
+        int[] rates = new int[]{48000, 44100, 16000};
+        for (int enc : encodings) {
+            for (int rate : rates) {
+                int minBytes = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, enc);
+                if (minBytes <= 0) {
+                    continue;
                 }
-                rec.release();
-            } catch (Throwable ignored) {
+                int bufferBytes = Math.max(minBytes * 2, 8192);
+                for (int src : sources) {
+                    try {
+                        AudioRecord rec = new AudioRecord.Builder()
+                                .setAudioSource(src)
+                                .setAudioFormat(new AudioFormat.Builder()
+                                        .setEncoding(enc)
+                                        .setSampleRate(rate)
+                                        .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                                        .build())
+                                .setBufferSizeInBytes(bufferBytes)
+                                .build();
+                        if (rec.getState() == AudioRecord.STATE_INITIALIZED) {
+                            if (preferredDevice != null) {
+                                rec.setPreferredDevice(preferredDevice);
+                            }
+                            return rec;
+                        }
+                        rec.release();
+                    } catch (Throwable ignored) {
+                    }
+                }
             }
         }
         return null;

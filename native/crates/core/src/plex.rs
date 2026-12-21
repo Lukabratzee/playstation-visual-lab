@@ -7,8 +7,10 @@
 //! network (Apple TV, iPhone/Plexamp, Mac, PC, HomePod) — without opening the Plex app on the TV.
 
 use std::collections::HashSet;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream, UdpSocket};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const PLEX_GDM_PORT: u16 = 32414;
@@ -58,6 +60,7 @@ pub struct PlexTrack {
     pub position_ms: Option<u64>,
     pub is_playing: bool,
     pub thumb_path: Option<String>,
+    pub metadata_key: Option<String>,
 }
 
 /// Broadcast a Plex GDM discovery probe on UDP `:32414` and return all LAN servers that reply.
@@ -225,6 +228,7 @@ pub fn parse_sessions_xml(xml: &str, server_name: &str) -> Option<PlexTrack> {
             .filter(|s| !s.is_empty())
             .or_else(|| xml_attr(track_tag, "parentThumb").filter(|s| !s.is_empty()))
             .or_else(|| xml_attr(track_tag, "grandparentThumb").filter(|s| !s.is_empty()));
+        let metadata_key = xml_attr(track_tag, "key").filter(|s| !s.is_empty());
 
         let codec = find_tag(block, "<Media ").and_then(|m| xml_attr(m, "audioCodec")).map(|c| normalize_codec(&c));
 
@@ -257,6 +261,7 @@ pub fn parse_sessions_xml(xml: &str, server_name: &str) -> Option<PlexTrack> {
             position_ms,
             is_playing,
             thumb_path,
+            metadata_key,
         };
 
         if is_playing {
@@ -331,6 +336,347 @@ fn url_encode(s: &str) -> String {
         }
     }
     out
+}
+
+/// Progressive mono PCM audio buffer decoded on the fly from a LAN Plex Media Server stream.
+///
+/// Allows Apple TV (`tvOS`) and Android TV visualisers to feed the *real* audio samples of the
+/// currently playing Plex track into `psvl_audio_core::Analyzer` in lockstep with `viewOffset`.
+pub struct PlexAudioBuffer {
+    pub metadata_key: String,
+    pub start_offset_secs: f64,
+    sample_rate: AtomicU32,
+    samples: Mutex<Vec<f32>>,
+    finished: AtomicBool,
+}
+
+impl PlexAudioBuffer {
+    pub fn new(metadata_key: String, start_offset_secs: f64) -> Self {
+        Self {
+            metadata_key,
+            start_offset_secs,
+            sample_rate: AtomicU32::new(0),
+            samples: Mutex::new(Vec::new()),
+            finished: AtomicBool::new(false),
+        }
+    }
+
+    pub fn sample_rate(&self) -> u32 {
+        self.sample_rate.load(Ordering::Acquire)
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.finished.load(Ordering::Acquire)
+    }
+
+    pub fn buffered_end_secs(&self) -> f64 {
+        let sr = self.sample_rate();
+        if sr == 0 {
+            return self.start_offset_secs;
+        }
+        let len = self.samples.lock().unwrap_or_else(|e| e.into_inner()).len();
+        self.start_offset_secs + (len as f64 / sr as f64)
+    }
+
+    /// Copy the exact `out.len()` real mono PCM samples ending at `position_secs`.
+    ///
+    /// Returns `Some(sample_rate)` when real audio is available at that timestamp, or `None`
+    /// while still buffering or when `position_secs` lies outside the decoded buffer.
+    pub fn sample_window(&self, position_secs: f64, out: &mut [f32]) -> Option<u32> {
+        let sr = self.sample_rate();
+        if sr < 8_000 || out.is_empty() {
+            return None;
+        }
+        let rel_secs = position_secs - self.start_offset_secs;
+        if rel_secs < -0.25 {
+            return None;
+        }
+        let end_idx = (rel_secs.max(0.0) * sr as f64).round() as usize;
+        let samples = self.samples.lock().unwrap_or_else(|e| e.into_inner());
+        if samples.len() < out.len().min(512) {
+            return None;
+        }
+        if end_idx > samples.len() {
+            // Still buffering ahead of the playback cursor (or track ended).
+            return None;
+        }
+        let start_idx = end_idx.saturating_sub(out.len());
+        let avail = end_idx - start_idx;
+        let pad = out.len() - avail;
+        out[..pad].fill(0.0);
+        out[pad..].copy_from_slice(&samples[start_idx..end_idx]);
+        Some(sr)
+    }
+}
+
+/// Start streaming and decoding a Plex track's real audio over LAN into a progressive [`PlexAudioBuffer`].
+pub fn start_plex_audio_stream(
+    server: PlexServer,
+    token: String,
+    metadata_key: String,
+    start_offset_secs: f64,
+    cancel: Arc<AtomicBool>,
+) -> Arc<PlexAudioBuffer> {
+    let offset_int = start_offset_secs.floor().max(0.0) as u64;
+    let buf = Arc::new(PlexAudioBuffer::new(metadata_key.clone(), offset_int as f64));
+    let buf_bg = Arc::clone(&buf);
+    let _ = std::thread::Builder::new().name("psvl-plex-audio".into()).spawn(move || {
+        let _ = run_plex_mp3_stream(&server, &token, &metadata_key, offset_int, &buf_bg, cancel);
+        buf_bg.finished.store(true, Ordering::Release);
+    });
+    buf
+}
+
+fn run_plex_mp3_stream(
+    server: &PlexServer,
+    token: &str,
+    metadata_key: &str,
+    offset_secs: u64,
+    buf: &PlexAudioBuffer,
+    cancel: Arc<AtomicBool>,
+) -> Option<()> {
+    use symphonia::core::audio::SampleBuffer;
+    use symphonia::core::codecs::DecoderOptions;
+    use symphonia::core::errors::Error as SymError;
+    use symphonia::core::formats::FormatOptions;
+    use symphonia::core::io::{MediaSourceStream, ReadOnlySource};
+    use symphonia::core::meta::MetadataOptions;
+    use symphonia::core::probe::Hint;
+
+    let addr: SocketAddr = format!("{}:{}", server.host, server.port).parse().ok()?;
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(4)).ok()?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(12)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(4)));
+
+    let session_id = format!(
+        "psvl-{:x}",
+        metadata_key.bytes().fold(0x811c9dc5_u32, |h, b| h.wrapping_mul(0x01000193) ^ u32::from(b))
+    );
+    let path = format!(
+        "/music/:/transcode/universal/start.mp3?hasMDE=1&path={}&mediaIndex=0&partIndex=0&protocol=http&fastSeek=1&directPlay=0&directStream=0&maxAudioBitrate=128&offset={}&session={}",
+        url_encode(metadata_key),
+        offset_secs,
+        session_id,
+    );
+    let req = format!(
+        "GET {path} HTTP/1.1\r\n\
+         Host: {}:{}\r\n\
+         X-Plex-Token: {token}\r\n\
+         X-Plex-Client-Identifier: psvl-audio-sync\r\n\
+         X-Plex-Product: Plex Web\r\n\
+         X-Plex-Version: 4.100.0\r\n\
+         X-Plex-Platform: Chrome\r\n\
+         Connection: close\r\n\r\n",
+        server.host, server.port
+    );
+    stream.write_all(req.as_bytes()).ok()?;
+
+    // Read HTTP response headers cleanly without over-discarding initial body bytes.
+    let mut header_buf = Vec::with_capacity(2048);
+    let mut tmp = [0u8; 1024];
+    let header_end = loop {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        let n = stream.read(&mut tmp).ok()?;
+        if n == 0 {
+            return None;
+        }
+        header_buf.extend_from_slice(&tmp[..n]);
+        if let Some(pos) = header_buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            break pos;
+        }
+        if header_buf.len() > 16 * 1024 {
+            return None;
+        }
+    };
+
+    let header_str = String::from_utf8_lossy(&header_buf[..header_end]);
+    let status_line = header_str.lines().next()?;
+    if !status_line.contains(" 200 ") {
+        return None;
+    }
+    let is_chunked = header_str.lines().any(|l| {
+        let lower = l.to_ascii_lowercase();
+        lower.starts_with("transfer-encoding:") && lower.contains("chunked")
+    });
+    let leftover = header_buf[header_end + 4..].to_vec();
+
+    let body_reader: Box<dyn Read + Send + Sync> = if is_chunked {
+        Box::new(ChunkedHttpReader::new(stream, leftover, Arc::clone(&cancel)))
+    } else {
+        Box::new(CancellableReader::new(stream, leftover, Arc::clone(&cancel)))
+    };
+
+    let mss = MediaSourceStream::new(Box::new(ReadOnlySource::new(body_reader)), Default::default());
+    let mut hint = Hint::new();
+    hint.with_extension("mp3");
+
+    let probed = symphonia::default::get_probe()
+        .format(&hint, mss, &FormatOptions::default(), &MetadataOptions::default())
+        .ok()?;
+    let mut format = probed.format;
+    let track = format.default_track()?.clone();
+    let mut decoder = symphonia::default::get_codecs().make(&track.codec_params, &DecoderOptions::default()).ok()?;
+    let track_id = track.id;
+
+    let mut sample_buf: Option<SampleBuffer<f32>> = None;
+    let mut mono_batch: Vec<f32> = Vec::with_capacity(4096);
+    // Cap decoded buffer at ~20 minutes of 48 kHz mono (~230 MB worst-case, ~44 MB typical).
+    const MAX_SAMPLES: usize = 48_000 * 60 * 20;
+
+    while !cancel.load(Ordering::Relaxed) {
+        let packet = match format.next_packet() {
+            Ok(p) => p,
+            Err(SymError::IoError(ref e)) if e.kind() == io::ErrorKind::UnexpectedEof => break,
+            Err(SymError::ResetRequired) => {
+                decoder.reset();
+                continue;
+            }
+            Err(_) => break,
+        };
+        if packet.track_id() != track_id {
+            continue;
+        }
+        let decoded = match decoder.decode(&packet) {
+            Ok(d) => d,
+            Err(SymError::DecodeError(_)) => continue,
+            Err(_) => break,
+        };
+
+        let spec = *decoded.spec();
+        let channels = spec.channels.count().max(1);
+        if buf.sample_rate() == 0 {
+            buf.sample_rate.store(spec.rate, Ordering::Release);
+        }
+
+        let sbuf = sample_buf.get_or_insert_with(|| SampleBuffer::<f32>::new(decoded.capacity() as u64, spec));
+        if sbuf.capacity() < decoded.frames() * channels {
+            *sbuf = SampleBuffer::<f32>::new(decoded.capacity() as u64, spec);
+        }
+        sbuf.copy_interleaved_ref(decoded);
+        let interleaved = sbuf.samples();
+
+        mono_batch.clear();
+        if channels == 1 {
+            mono_batch.extend_from_slice(interleaved);
+        } else {
+            let inv_ch = 1.0 / channels as f32;
+            for frame in interleaved.chunks_exact(channels) {
+                let sum: f32 = frame.iter().copied().sum();
+                mono_batch.push(sum * inv_ch);
+            }
+        }
+
+        let mut dst = buf.samples.lock().unwrap_or_else(|e| e.into_inner());
+        if dst.len() + mono_batch.len() > MAX_SAMPLES {
+            break;
+        }
+        dst.extend_from_slice(&mono_batch);
+    }
+
+    Some(())
+}
+
+struct CancellableReader {
+    stream: TcpStream,
+    leftover: Vec<u8>,
+    pos: usize,
+    cancel: Arc<AtomicBool>,
+}
+
+impl CancellableReader {
+    fn new(stream: TcpStream, leftover: Vec<u8>, cancel: Arc<AtomicBool>) -> Self {
+        Self { stream, leftover, pos: 0, cancel }
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+}
+
+impl Read for CancellableReader {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        if self.is_cancelled() {
+            return Ok(0);
+        }
+        if self.pos < self.leftover.len() {
+            let avail = self.leftover.len() - self.pos;
+            let n = avail.min(out.len());
+            out[..n].copy_from_slice(&self.leftover[self.pos..self.pos + n]);
+            self.pos += n;
+            return Ok(n);
+        }
+        self.stream.read(out)
+    }
+}
+
+struct ChunkedHttpReader {
+    inner: CancellableReader,
+    chunk_remaining: usize,
+    eof: bool,
+}
+
+impl ChunkedHttpReader {
+    fn new(stream: TcpStream, leftover: Vec<u8>, cancel: Arc<AtomicBool>) -> Self {
+        Self { inner: CancellableReader::new(stream, leftover, cancel), chunk_remaining: 0, eof: false }
+    }
+
+    fn read_line(&mut self) -> io::Result<Option<String>> {
+        let mut line = Vec::with_capacity(32);
+        let mut b = [0u8; 1];
+        loop {
+            let n = self.inner.read(&mut b)?;
+            if n == 0 {
+                return Ok(None);
+            }
+            line.push(b[0]);
+            if line.ends_with(b"\r\n") {
+                line.truncate(line.len() - 2);
+                return Ok(Some(String::from_utf8_lossy(&line).into_owned()));
+            }
+            if line.len() > 128 {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "chunk header too long"));
+            }
+        }
+    }
+}
+
+impl Read for ChunkedHttpReader {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        if self.eof || self.inner.is_cancelled() {
+            return Ok(0);
+        }
+        while self.chunk_remaining == 0 {
+            let Some(line) = self.read_line()? else {
+                self.eof = true;
+                return Ok(0);
+            };
+            let trimmed = line.split(';').next().unwrap_or("").trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let size = usize::from_str_radix(trimmed, 16)
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid chunk size"))?;
+            if size == 0 {
+                self.eof = true;
+                return Ok(0);
+            }
+            self.chunk_remaining = size;
+        }
+        let to_read = out.len().min(self.chunk_remaining);
+        let n = self.inner.read(&mut out[..to_read])?;
+        if n == 0 {
+            self.eof = true;
+            return Ok(0);
+        }
+        self.chunk_remaining -= n;
+        if self.chunk_remaining == 0 {
+            let mut crlf = [0u8; 2];
+            let _ = self.inner.read_exact(&mut crlf);
+        }
+        Ok(n)
+    }
 }
 
 #[cfg(test)]

@@ -1,21 +1,22 @@
 //! Apple TV (tvOS) audio & Now Playing router:
 //! 1. Zero-config 60 Hz LAN Sync (`UDP :5053` / multicast `239.80.83.86:5053`),
-//! 2. Background LAN Plex Media Server `/status/sessions` watcher (GDM auto-discovery + cover art),
-//! 3. Rhythmic Beat Sync when Plex music is actively playing (since tvOS sandboxes audio loopback),
-//! 4. Built-in 75 BPM + Sweep Demo mode.
+//! 2. Real Plex LAN Audio Sync (`/status/sessions` + live decoded MP3 stream from your local Plex server),
+//! 3. Built-in 75 BPM + Sweep Demo mode (only when explicitly chosen).
+//!
+//! When no real audio is playing, the spectrum is completely silent/flat (zero fake beat).
 
-use std::f64::consts::TAU;
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use psvl_audio_core::{Analyzer, Signal, SyntheticSource};
+use psvl_audio_core::{Analyzer, AudioSource, Signal, SyntheticSource};
 use psvl_core::SpectrumFrame;
 use psvl_core::lan_packet::{
     ART_CHUNK_BYTES, ART_CHUNK_COUNT, ART_TILE_DIM, LAN_MULTICAST_IPV4, LAN_SYNC_PORT, LanArtChunk, LanDatagram,
-    decode_datagram, fnv1a_64,
+    decode_datagram,
 };
-use psvl_core::plex::{self, PlexServer};
+use psvl_core::plex::{self, PlexAudioBuffer, PlexServer};
 
 const TVOS_SAMPLE_RATE: u32 = 48_000;
 const STALE_LAN_TIMEOUT: Duration = Duration::from_millis(750);
@@ -40,7 +41,7 @@ impl TvosInputMode {
         match self {
             Self::Auto => "Auto (LAN :5053 + Plex)",
             Self::LanSync => "LAN Sync (UDP :5053)",
-            Self::PlexHook => "Plex LAN Hook (Beat Sync)",
+            Self::PlexHook => "Plex LAN Live Audio",
             Self::DemoGroove => "Demo Synth Beat",
         }
     }
@@ -249,8 +250,11 @@ struct PlexConfigSlot {
 
 pub struct TvosAudioRouter {
     plex_track: Arc<Mutex<Option<TvosNowPlayingTrack>>>,
+    plex_audio: Arc<Mutex<Option<Arc<PlexAudioBuffer>>>>,
     plex_config: Arc<Mutex<PlexConfigSlot>>,
     plex_thread_started: bool,
+    plex_analyzer: Analyzer,
+    plex_rate: u32,
     lan: Option<LanReceiver>,
     demo_analyzer: Analyzer,
     demo_pulse: SyntheticSource,
@@ -261,8 +265,11 @@ impl TvosAudioRouter {
     pub fn new(bind_lan_udp: bool) -> Self {
         Self {
             plex_track: Arc::new(Mutex::new(None)),
+            plex_audio: Arc::new(Mutex::new(None)),
             plex_config: Arc::new(Mutex::new(PlexConfigSlot::default())),
             plex_thread_started: false,
+            plex_analyzer: Analyzer::new(44_100),
+            plex_rate: 44_100,
             lan: if bind_lan_udp { LanReceiver::bind(LAN_SYNC_PORT) } else { None },
             demo_analyzer: Analyzer::new(TVOS_SAMPLE_RATE),
             demo_pulse: SyntheticSource::new(Signal::Pulse75Bpm, TVOS_SAMPLE_RATE),
@@ -280,6 +287,7 @@ impl TvosAudioRouter {
         }
         if token.is_empty() {
             *self.plex_track.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            *self.plex_audio.lock().unwrap_or_else(|e| e.into_inner()) = None;
             return;
         }
         if self.plex_thread_started {
@@ -288,12 +296,14 @@ impl TvosAudioRouter {
         self.plex_thread_started = true;
         let cfg_arc = Arc::clone(&self.plex_config);
         let track_arc = Arc::clone(&self.plex_track);
+        let audio_arc = Arc::clone(&self.plex_audio);
         let _ = std::thread::Builder::new().name("psvl-tvos-plex".into()).spawn(move || {
-            run_plex_watcher(cfg_arc, track_arc);
+            run_plex_watcher(cfg_arc, track_arc, audio_arc);
         });
     }
 
     pub fn reset_analyzers(&mut self) {
+        self.plex_analyzer.reset();
         self.demo_analyzer.reset();
     }
 
@@ -321,11 +331,14 @@ impl TvosAudioRouter {
                 if let Some(ref tr) = plex_tr
                     && tr.is_playing
                 {
-                    let groove = synth_groove_spectrum(clock_time, fnv1a_64(tr.track_key.as_bytes()));
-                    let status = format!("{} · Beat Sync", tr.source_app);
-                    return (groove, plex_tr, status);
+                    if let Some(spec) = self.sample_plex_audio(tr, clock_time) {
+                        let status = format!("{} · Plex Live Audio", tr.source_app);
+                        return (spec, plex_tr, status);
+                    }
+                    let status = format!("{} · Buffering Plex audio...", tr.source_app);
+                    return (SpectrumFrame::silent(clock_time), plex_tr, status);
                 }
-                (SpectrumFrame::silent(clock_time), plex_tr, "Plex LAN Hook (watching servers...)".into())
+                (SpectrumFrame::silent(clock_time), plex_tr, "Plex LAN Live Audio (idle)".into())
             }
             TvosInputMode::Auto => {
                 if let Some((spec, lan_tr, label)) = lan_sample {
@@ -334,13 +347,35 @@ impl TvosAudioRouter {
                 if let Some(ref tr) = plex_tr
                     && tr.is_playing
                 {
-                    let groove = synth_groove_spectrum(clock_time, fnv1a_64(tr.track_key.as_bytes()));
-                    let status = format!("{} · Beat Sync", tr.source_app);
-                    return (groove, plex_tr, status);
+                    if let Some(spec) = self.sample_plex_audio(tr, clock_time) {
+                        let status = format!("{} · Plex Live Audio", tr.source_app);
+                        return (spec, plex_tr, status);
+                    }
+                    let status = format!("{} · Buffering Plex audio...", tr.source_app);
+                    return (SpectrumFrame::silent(clock_time), plex_tr, status);
                 }
-                (SpectrumFrame::silent(clock_time), plex_tr, "Auto (LAN :5053 + Plex Hook)".into())
+                (SpectrumFrame::silent(clock_time), plex_tr, "Auto (LAN :5053 + Plex Live Audio)".into())
             }
         }
+    }
+
+    fn sample_plex_audio(&mut self, tr: &TvosNowPlayingTrack, clock_time: f64) -> Option<SpectrumFrame> {
+        let pos = tr.live_position_secs(Instant::now())?;
+        let buf = self.plex_audio.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+        let sr = buf.sample_rate();
+        if sr < 8_000 {
+            return None;
+        }
+        let mut probe = [0.0_f32; 16];
+        buf.sample_window(pos, &mut probe)?;
+        if sr != self.plex_rate {
+            self.plex_rate = sr;
+            self.plex_analyzer = Analyzer::new(sr);
+        }
+        let mut src = PlexWindowSource { buf, sample_rate: sr, position_secs: pos };
+        let mut frame = self.plex_analyzer.analyse_source(&mut src, clock_time).clone();
+        frame.timestamp = clock_time;
+        Some(frame)
     }
 
     fn sample_demo(&mut self, clock_time: f64) -> SpectrumFrame {
@@ -352,15 +387,46 @@ impl TvosAudioRouter {
     }
 }
 
-fn run_plex_watcher(cfg_arc: Arc<Mutex<PlexConfigSlot>>, track_arc: Arc<Mutex<Option<TvosNowPlayingTrack>>>) {
+struct PlexWindowSource {
+    buf: Arc<PlexAudioBuffer>,
+    sample_rate: u32,
+    position_secs: f64,
+}
+
+impl AudioSource for PlexWindowSource {
+    fn name(&self) -> &str {
+        "plex-live-audio"
+    }
+
+    fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    fn fill_window(&mut self, _time: f64, out: &mut [f32]) {
+        if self.buf.sample_window(self.position_secs, out).is_none() {
+            out.fill(0.0);
+        }
+    }
+}
+
+fn run_plex_watcher(
+    cfg_arc: Arc<Mutex<PlexConfigSlot>>,
+    track_arc: Arc<Mutex<Option<TvosNowPlayingTrack>>>,
+    audio_arc: Arc<Mutex<Option<Arc<PlexAudioBuffer>>>>,
+) {
     let mut cached_servers: Vec<PlexServer> = Vec::new();
     let mut last_discovery: Option<Instant> = None;
     let mut cached_art: Option<(String, Arc<ArtworkTile>)> = None;
+    let mut active_stream: Option<(Arc<PlexAudioBuffer>, Arc<AtomicBool>)> = None;
 
     loop {
         let cfg = cfg_arc.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if cfg.token.is_empty() {
             *track_arc.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            if let Some((_, cancel)) = active_stream.take() {
+                cancel.store(true, Ordering::Relaxed);
+            }
+            *audio_arc.lock().unwrap_or_else(|e| e.into_inner()) = None;
             std::thread::sleep(Duration::from_secs(3));
             continue;
         }
@@ -389,6 +455,47 @@ fn run_plex_watcher(cfg_arc: Arc<Mutex<PlexConfigSlot>>, track_arc: Arc<Mutex<Op
                     best = Some((srv.clone(), tr));
                 }
             }
+        }
+
+        // Keep the real Plex PCM audio buffer synced to the currently playing track & position.
+        if let Some((ref srv, ref tr)) = best {
+            if tr.is_playing
+                && let Some(ref mkey) = tr.metadata_key
+            {
+                let pos_secs = tr.position_ms.unwrap_or(0) as f64 / 1000.0;
+                let needs_restart = match &active_stream {
+                    None => true,
+                    Some((buf, _)) => {
+                        buf.metadata_key != *mkey
+                            || pos_secs < buf.start_offset_secs - 0.5
+                            || (buf.is_finished() && pos_secs > buf.buffered_end_secs() + 1.0)
+                            || (!buf.is_finished()
+                                && buf.sample_rate() > 0
+                                && pos_secs > buf.buffered_end_secs() + 15.0)
+                    }
+                };
+                if needs_restart {
+                    if let Some((_, old_cancel)) = active_stream.take() {
+                        old_cancel.store(true, Ordering::Relaxed);
+                    }
+                    let cancel = Arc::new(AtomicBool::new(false));
+                    let start_at = (pos_secs - 1.0).max(0.0);
+                    let buf = plex::start_plex_audio_stream(
+                        srv.clone(),
+                        cfg.token.clone(),
+                        mkey.clone(),
+                        start_at,
+                        Arc::clone(&cancel),
+                    );
+                    *audio_arc.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(&buf));
+                    active_stream = Some((buf, cancel));
+                }
+            }
+        } else {
+            if let Some((_, old_cancel)) = active_stream.take() {
+                old_cancel.store(true, Ordering::Relaxed);
+            }
+            *audio_arc.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
 
         let resolved = best.map(|(srv, tr)| {
@@ -437,69 +544,4 @@ fn run_plex_watcher(cfg_arc: Arc<Mutex<PlexConfigSlot>>, track_arc: Arc<Mutex<Op
         *track_arc.lock().unwrap_or_else(|e| e.into_inner()) = resolved;
         std::thread::sleep(Duration::from_secs(2));
     }
-}
-
-/// Smooth C¹-continuous attack/decay envelope on `phase.fract()` (zero hard step discontinuity!).
-fn smooth_pulse(phase: f64, attack: f64, decay: f64) -> f32 {
-    let p = phase.rem_euclid(1.0);
-    if p < attack {
-        let u = p / attack;
-        (0.5 - 0.5 * (std::f64::consts::PI * u).cos()) as f32
-    } else if p < attack + decay {
-        let u = (p - attack) / decay;
-        (0.5 + 0.5 * (std::f64::consts::PI * u).cos()) as f32
-    } else {
-        0.0
-    }
-}
-
-pub fn synth_groove_spectrum(time: f64, track_seed: u64) -> SpectrumFrame {
-    // Derive a deterministic, relaxed 92..114 BPM tempo from the track hash and shape every
-    // envelope with smooth attack/decay + slow multi-bar swells so there is never a harsh
-    // 0.5s sawtooth step-jitter on waves, ribbons, terrain, or spectrum bars.
-    let t = time.max(0.0);
-    let bpm = 92.0 + ((track_seed % 23) as f64);
-    let beat = t * (bpm / 60.0);
-    let seed_phase = (track_seed % 997) as f64 * 0.013;
-
-    // Smooth musical envelopes (zero instant 0->1 jumps) modulated by slow non-repeating swells.
-    let phrase_a = (0.55 + 0.45 * (t * 0.29 + seed_phase).sin()) as f32;
-    let phrase_b = (0.50 + 0.50 * (t * 0.19 + seed_phase * 1.7 + 1.2).sin()) as f32;
-    let phrase_c = (0.50 + 0.50 * (t * 0.43 + seed_phase * 2.3 + 2.4).sin()) as f32;
-
-    let kick_env = smooth_pulse(beat * 0.5, 0.14, 0.42) * (0.45 + 0.55 * phrase_a);
-    let snare_env = smooth_pulse(beat * 0.5 + 0.5, 0.12, 0.34) * (0.35 + 0.65 * phrase_b);
-    let hat_env = smooth_pulse(beat + 0.25, 0.16, 0.32) * (0.30 + 0.70 * phrase_c);
-    let bar_swell = (0.38 + 0.62 * (0.5 + 0.5 * (TAU * beat / 12.0 + seed_phase).sin())) as f32;
-
-    let mut bands = [0.0_f32; 16];
-    for (i, b) in bands.iter_mut().enumerate() {
-        let fi = i as f32 / 15.0;
-        let low_w = (1.0 - fi * 1.45).max(0.0);
-        let mid_w = (1.0 - ((fi - 0.45).abs() * 2.4)).max(0.0);
-        let high_w = ((fi - 0.50) * 2.0).max(0.0);
-        let drift_1 = (0.5 + 0.5 * (t * (0.85 + i as f64 * 0.19) + seed_phase + i as f64 * 0.7).sin()) as f32;
-        let drift_2 = (0.5 + 0.5 * (t * (1.45 + i as f64 * 0.27) - seed_phase * 1.3 + i as f64 * 1.3).sin()) as f32;
-        let harmonic = 0.55 * drift_1 + 0.45 * drift_2;
-        *b = (low_w * (0.22 + 0.48 * kick_env + 0.18 * bar_swell * drift_1)
-            + mid_w * (0.18 + 0.34 * bar_swell * harmonic + 0.24 * snare_env * drift_2)
-            + high_w * (0.10 + 0.36 * hat_env * harmonic + 0.18 * phrase_c * drift_1))
-            .clamp(0.0, 1.0);
-    }
-
-    let mut waveform = [0.0_f32; 64];
-    for (i, s) in waveform.iter_mut().enumerate() {
-        let p = i as f64 / 64.0;
-        let bass_wave = (TAU * (2.0 * p + t * 1.15)).sin() as f32 * (0.24 + 0.32 * kick_env + 0.14 * bar_swell);
-        let mid_wave = (TAU * (4.0 * p - t * 1.75 + seed_phase)).sin() as f32 * (0.16 * bar_swell + 0.12 * snare_env);
-        let overtone = (TAU * (7.0 * p + t * 2.35)).sin() as f32 * (0.10 * hat_env + 0.08 * phrase_c);
-        *s = (bass_wave + mid_wave + overtone).clamp(-1.0, 1.0);
-    }
-
-    let bass = ((bands[0] + bands[1] + bands[2]) / 3.0).clamp(0.0, 1.0);
-    let mid = ((bands[4] + bands[6] + bands[8] + bands[10]) / 4.0).clamp(0.0, 1.0);
-    let high = ((bands[12] + bands[13] + bands[14] + bands[15]) / 4.0).clamp(0.0, 1.0);
-    let rms = (0.14 + 0.26 * bass + 0.18 * mid + 0.10 * high).clamp(0.0, 1.0);
-
-    SpectrumFrame { timestamp: time, bins: Vec::new(), bands, waveform, bass, mid, high, rms, silent: false }
 }

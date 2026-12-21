@@ -439,38 +439,67 @@ fn run_plex_watcher(cfg_arc: Arc<Mutex<PlexConfigSlot>>, track_arc: Arc<Mutex<Op
     }
 }
 
+/// Smooth C¹-continuous attack/decay envelope on `phase.fract()` (zero hard step discontinuity!).
+fn smooth_pulse(phase: f64, attack: f64, decay: f64) -> f32 {
+    let p = phase.rem_euclid(1.0);
+    if p < attack {
+        let u = p / attack;
+        (0.5 - 0.5 * (std::f64::consts::PI * u).cos()) as f32
+    } else if p < attack + decay {
+        let u = (p - attack) / decay;
+        (0.5 + 0.5 * (std::f64::consts::PI * u).cos()) as f32
+    } else {
+        0.0
+    }
+}
+
 pub fn synth_groove_spectrum(time: f64, track_seed: u64) -> SpectrumFrame {
-    let bpm = 112.0 + ((track_seed % 17) as f64);
-    let beat = time.max(0.0) * (bpm / 60.0);
-    let kick_env = (1.0 - (beat.fract() / 0.24)).max(0.0).powi(2) as f32;
-    let offbeat_hat = (1.0 - (((beat + 0.5).fract()) / 0.16)).max(0.0).powi(2) as f32;
-    let bar_swell = (0.5 + 0.5 * (TAU * beat / 8.0).sin()) as f32;
+    // Derive a deterministic, relaxed 92..114 BPM tempo from the track hash and shape every
+    // envelope with smooth attack/decay + slow multi-bar swells so there is never a harsh
+    // 0.5s sawtooth step-jitter on waves, ribbons, terrain, or spectrum bars.
+    let t = time.max(0.0);
+    let bpm = 92.0 + ((track_seed % 23) as f64);
+    let beat = t * (bpm / 60.0);
+    let seed_phase = (track_seed % 997) as f64 * 0.013;
+
+    // Smooth musical envelopes (zero instant 0->1 jumps) modulated by slow non-repeating swells.
+    let phrase_a = (0.55 + 0.45 * (t * 0.29 + seed_phase).sin()) as f32;
+    let phrase_b = (0.50 + 0.50 * (t * 0.19 + seed_phase * 1.7 + 1.2).sin()) as f32;
+    let phrase_c = (0.50 + 0.50 * (t * 0.43 + seed_phase * 2.3 + 2.4).sin()) as f32;
+
+    let kick_env = smooth_pulse(beat * 0.5, 0.14, 0.42) * (0.45 + 0.55 * phrase_a);
+    let snare_env = smooth_pulse(beat * 0.5 + 0.5, 0.12, 0.34) * (0.35 + 0.65 * phrase_b);
+    let hat_env = smooth_pulse(beat + 0.25, 0.16, 0.32) * (0.30 + 0.70 * phrase_c);
+    let bar_swell = (0.38 + 0.62 * (0.5 + 0.5 * (TAU * beat / 12.0 + seed_phase).sin())) as f32;
 
     let mut bands = [0.0_f32; 16];
     for (i, b) in bands.iter_mut().enumerate() {
         let fi = i as f32 / 15.0;
         let low_w = (1.0 - fi * 1.45).max(0.0);
         let mid_w = (1.0 - ((fi - 0.45).abs() * 2.4)).max(0.0);
-        let high_w = ((fi - 0.52) * 2.1).max(0.0);
-        let harmonic = (0.5 + 0.5 * (time * (1.7 + i as f64 * 0.37) + (track_seed as f64 * 0.01)).sin()) as f32;
-        *b = (low_w * (0.18 + 0.72 * kick_env)
-            + mid_w * (0.16 + 0.42 * bar_swell * harmonic)
-            + high_w * (0.08 + 0.48 * offbeat_hat * harmonic))
+        let high_w = ((fi - 0.50) * 2.0).max(0.0);
+        let drift_1 = (0.5 + 0.5 * (t * (0.85 + i as f64 * 0.19) + seed_phase + i as f64 * 0.7).sin()) as f32;
+        let drift_2 = (0.5 + 0.5 * (t * (1.45 + i as f64 * 0.27) - seed_phase * 1.3 + i as f64 * 1.3).sin()) as f32;
+        let harmonic = 0.55 * drift_1 + 0.45 * drift_2;
+        *b = (low_w * (0.22 + 0.48 * kick_env + 0.18 * bar_swell * drift_1)
+            + mid_w * (0.18 + 0.34 * bar_swell * harmonic + 0.24 * snare_env * drift_2)
+            + high_w * (0.10 + 0.36 * hat_env * harmonic + 0.18 * phrase_c * drift_1))
             .clamp(0.0, 1.0);
     }
 
     let mut waveform = [0.0_f32; 64];
     for (i, s) in waveform.iter_mut().enumerate() {
         let p = i as f64 / 64.0;
-        let bass_wave = (TAU * (2.0 * p + time * 1.5)).sin() as f32 * (0.25 + 0.45 * kick_env);
-        let overtone = (TAU * (6.0 * p - time * 2.3)).sin() as f32 * (0.14 * bar_swell + 0.12 * offbeat_hat);
-        *s = (bass_wave + overtone).clamp(-1.0, 1.0);
+        let bass_wave = (TAU * (2.0 * p + t * 1.15)).sin() as f32 * (0.24 + 0.32 * kick_env + 0.14 * bar_swell);
+        let mid_wave = (TAU * (4.0 * p - t * 1.75 + seed_phase)).sin() as f32 * (0.16 * bar_swell + 0.12 * snare_env);
+        let overtone = (TAU * (7.0 * p + t * 2.35)).sin() as f32 * (0.10 * hat_env + 0.08 * phrase_c);
+        *s = (bass_wave + mid_wave + overtone).clamp(-1.0, 1.0);
     }
 
     let bass = ((bands[0] + bands[1] + bands[2]) / 3.0).clamp(0.0, 1.0);
     let mid = ((bands[4] + bands[6] + bands[8] + bands[10]) / 4.0).clamp(0.0, 1.0);
     let high = ((bands[12] + bands[13] + bands[14] + bands[15]) / 4.0).clamp(0.0, 1.0);
-    let rms = (0.12 + 0.28 * bass + 0.16 * mid + 0.08 * high).clamp(0.0, 1.0);
+    let rms = (0.14 + 0.26 * bass + 0.18 * mid + 0.10 * high).clamp(0.0, 1.0);
 
     SpectrumFrame { timestamp: time, bins: Vec::new(), bands, waveform, bass, mid, high, rms, silent: false }
 }

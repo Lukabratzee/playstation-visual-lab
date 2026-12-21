@@ -10,7 +10,6 @@ use psvl_scenes::{GAIA_CAMERA_NAMES, SceneId};
 use crate::audio_router::TvInputMode;
 use crate::config_tv::{self, TvRenderScale};
 
-pub const OSD_AUTO_HIDE: Duration = Duration::from_secs(8);
 const TOAST_DURATION: Duration = Duration::from_millis(2800);
 const WELCOME_HINT_DURATION: Duration = Duration::from_secs(5);
 
@@ -145,9 +144,6 @@ impl TvController {
     }
 
     pub fn tick_timers(&mut self, now: Instant) {
-        if self.osd_open && now.saturating_duration_since(self.last_interaction) >= OSD_AUTO_HIDE {
-            self.osd_open = false;
-        }
         if self.toast.as_ref().is_some_and(|(_, t)| now.saturating_duration_since(*t) >= TOAST_DURATION) {
             self.toast = None;
         }

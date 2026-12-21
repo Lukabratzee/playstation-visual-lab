@@ -155,6 +155,7 @@ JSON
 
 xcrun actool \
   --platform appletvos \
+  --target-device tv \
   --minimum-deployment-target "${TVOS_DEPLOYMENT_TARGET}" \
   --app-icon "App Icon & Top Shelf Image" \
   --output-partial-info-plist "${WORK_DIR}/partial.plist" \

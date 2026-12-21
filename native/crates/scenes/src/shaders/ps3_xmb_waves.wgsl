@@ -25,11 +25,15 @@ fn ps3_xmb_waves(uv: vec2<f32>, t: f32) -> vec3<f32> {
 
         let d = uv.y - center_y;
         let ad = abs(d);
+        if (ad > 0.24) {
+            continue;
+        }
 
         // Soft translucent cloth body + sharp bright edge fold.
-        let cloth = exp(-ad * ad * (260.0 + fi * 40.0));
-        let edge = exp(-ad * ad * 5200.0);
-        let fold = smoothstep(0.06, -0.02, d) * exp(-ad * ad * 160.0) * 0.35;
+        let ad2 = ad * ad;
+        let cloth = exp(-ad2 * (260.0 + fi * 40.0));
+        let edge = exp(-ad2 * 5200.0);
+        let fold = smoothstep(0.06, -0.02, d) * exp(-ad2 * 160.0) * 0.35;
 
         let ribbon_tint = mix(u.palette_acc.rgb, vec3<f32>(1.0, 1.0, 1.0), 0.35 + fi * 0.06);
         let glow = (0.14 * cloth + 0.16 * edge + fold * 0.12) * (0.55 + u.intensity * 0.75);
@@ -46,12 +50,19 @@ fn ps3_xmb_waves(uv: vec2<f32>, t: f32) -> vec3<f32> {
             let offset = vec2<i32>(xx, yy);
             let cell = vec2<i32>(home) + offset;
             let rnd = rand2(cell, 0u);
+            // Early-out 98.2% of empty cells before evaluating trig/exp/extra hashes (byte-identical output).
+            if (rnd < 0.982) {
+                continue;
+            }
             var loc = vec2<f32>(0.15 + rand2(cell, 1u) * 0.70, 0.18 + rand2(cell, 2u) * 0.64);
             loc.y += 0.10 * sin(t * (0.10 + rnd * 0.18) + rnd * 6.2831);
-            let d = length(f - vec2<f32>(offset) - loc);
-            let mask = step(0.982, rnd);
+            let diff = f - vec2<f32>(offset) - loc;
+            let d2 = dot(diff, diff);
+            if (d2 > 0.06) {
+                continue;
+            }
             let twinkle = 0.5 + 0.5 * sin(t * (1.2 + rnd * 2.4) + rnd * 12.0);
-            point += mask * exp(-d * d * 170.0) * (0.18 + 0.65 * rand2(cell, 3u)) * (0.65 + 0.35 * twinkle);
+            point += exp(-d2 * 170.0) * (0.18 + 0.65 * rand2(cell, 3u)) * (0.65 + 0.35 * twinkle);
         }
     }
     c += mix(u.palette_acc.rgb, vec3<f32>(1.0), 0.65) * point * u.intensity * 0.75;

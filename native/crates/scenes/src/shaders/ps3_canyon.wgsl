@@ -140,12 +140,12 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let sky_t = clamp(rd.y * 2.2 + 0.25, 0.0, 1.0);
     var col = mix(w.sky_hor, w.sky_top, smoothstep(0.0, 1.0, sky_t));
 
-    if (!(rd.y > 0.08 && ro.y + rd.y * 2.0 > 2.45) && shard_fade < 0.96) {
+    if (rd.y < 0.36 && shard_fade < 0.96) {
         var dist = 0.40;
         var prev_dist = dist;
         var prev_diff = 1.0;
         var hit = false;
-        for (var i = 0; i < 18; i++) {
+        for (var i = 0; i < 13; i++) {
             let p = ro + rd * dist;
             let h = canyon_height_fast(p.xz, bass, mid, w.valley_sign);
             let diff = p.y - h;
@@ -157,8 +157,8 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
             }
             prev_dist = dist;
             prev_diff = diff;
-            dist += max(diff * 0.68, 0.20 + dist * 0.065);
-            if (dist > 30.0) {
+            dist += max(diff * 0.78, 0.24 + dist * 0.088);
+            if (dist > 28.0) {
                 break;
             }
         }
@@ -166,7 +166,7 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         if (hit) {
             let pos = ro + rd * dist;
             let eps = 0.11 + dist * 0.012; // Soft shallow-DOF normals matching PS3's dreamy defocused look!
-            let h_c = canyon_height_fast(pos.xz, bass, mid, w.valley_sign);
+            let h_c = pos.y;
             let h_x = canyon_height_fast(pos.xz + vec2<f32>(eps, 0.0), bass, mid, w.valley_sign);
             let h_z = canyon_height_fast(pos.xz + vec2<f32>(0.0, eps), bass, mid, w.valley_sign);
             let n = normalize(vec3<f32>(h_c - h_x, eps, h_c - h_z));

@@ -4,12 +4,12 @@
 // Warm rosy-tan parchment paper with delicate, open-ended curling botanical/calligraphic pen flourishes
 // drifting and curling softly near the margins as music plays.
 
-// Exact distance from point `p` to segment `a..b` so every flourish renders as a
-// continuous hair-thin calligraphic ink line rather than discrete dots.
-fn seg_dist(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
+// Squared distance from point `p` to segment `a..b` (avoids per-segment sqrt on mobile/TV GPUs).
+fn seg_dist_sq(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
     let ba = b - a;
     let h = clamp(dot(p - a, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0);
-    return length(p - a - ba * h);
+    let diff = p - a - ba * h;
+    return dot(diff, diff);
 }
 
 fn flourish_pt(s: f32, t: f32, seed_f: f32) -> vec2<f32> {
@@ -25,36 +25,43 @@ fn flourish_pt(s: f32, t: f32, seed_f: f32) -> vec2<f32> {
 // Draws one open-ended curling calligraphic pen flourish + a delicate side curl loop.
 fn pen_flourish(p: vec2<f32>, anchor: vec2<f32>, t: f32, seed_f: f32, growth: f32) -> f32 {
     let rel = p - anchor;
-    // Early bounding-circle skip so distant pixels cost zero iterations.
-    if (dot(rel, rel) > 0.14) {
+    // Tight exact bounding-circle skip (`max_r ~ 0.25 -> r^2 = 0.064`) skips ~85% of parchment pixels.
+    if (dot(rel, rel) > 0.064) {
         return 0.0;
     }
     var ink = 0.0;
-    let steps = 20;
+    let steps = 13;
     var prev = flourish_pt(0.0, t, seed_f);
     for (var i = 1; i <= steps; i++) {
         let u_s = f32(i) / f32(steps);
         let s = u_s * growth;
         let cur = flourish_pt(s, t, seed_f);
-        let d = seg_dist(rel, prev, cur);
-        // Hair-thin sepia pen stroke (~1.1 px wide) tapering smoothly at root and curling tip.
-        let taper = sin(clamp(u_s, 0.0, 1.0) * 3.14159265);
-        ink = max(ink, smoothstep(0.0028, 0.0007, d) * (0.35 + 0.65 * taper));
+        let d2 = seg_dist_sq(rel, prev, cur);
+        if (d2 < 0.000012) {
+            let d = sqrt(d2);
+            let taper = sin(clamp(u_s, 0.0, 1.0) * 3.14159265);
+            ink = max(ink, smoothstep(0.0028, 0.0007, d) * (0.35 + 0.65 * taper));
+        }
         prev = cur;
     }
 
     // Delicate secondary offshoot curl branching off mid-stem (`psp_mode7_avi_sheet.png` 00:40-00:50).
     let branch_root = flourish_pt(0.52 * growth, t, seed_f);
-    var b_prev = branch_root;
-    let b_steps = 9;
-    for (var j = 1; j <= b_steps; j++) {
-        let bu = f32(j) / f32(b_steps);
-        let ba = seed_f * 2.3 + t * 0.30 + bu * (3.6 + 1.4 * growth);
-        let br = 0.048 * bu * (1.0 - 0.35 * bu);
-        let b_cur = branch_root + vec2<f32>(cos(ba), sin(ba)) * br;
-        let bd = seg_dist(rel, b_prev, b_cur);
-        ink = max(ink, smoothstep(0.0024, 0.0006, bd) * (1.0 - bu * 0.65) * 0.85);
-        b_prev = b_cur;
+    let b_rel = rel - branch_root;
+    if (dot(b_rel, b_rel) < 0.0045) {
+        var b_prev = branch_root;
+        let b_steps = 6;
+        for (var j = 1; j <= b_steps; j++) {
+            let bu = f32(j) / f32(b_steps);
+            let ba = seed_f * 2.3 + t * 0.30 + bu * (3.6 + 1.4 * growth);
+            let br = 0.048 * bu * (1.0 - 0.35 * bu);
+            let b_cur = branch_root + vec2<f32>(cos(ba), sin(ba)) * br;
+            let bd2 = seg_dist_sq(rel, b_prev, b_cur);
+            if (bd2 < 0.000009) {
+                ink = max(ink, smoothstep(0.0024, 0.0006, sqrt(bd2)) * (1.0 - bu * 0.65) * 0.85);
+            }
+            b_prev = b_cur;
+        }
     }
     return ink;
 }

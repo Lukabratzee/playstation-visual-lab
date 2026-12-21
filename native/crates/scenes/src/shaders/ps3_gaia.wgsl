@@ -51,21 +51,22 @@ fn sample_day_rgb(uv: vec2<f32>, high_res: bool) -> vec3<f32> {
     if (high_res) {
         return textureSampleLevel(t_day, s_earth, uv, 0.0).rgb;
     }
-    let d = vec2<f32>(1.0 / 4096.0, 1.0 / 2048.0) * 0.85;
-    return 0.25 * (
+    // Two diagonal taps (bilinearly filtered) give the same gentle PS3 softness at half the texture bandwidth.
+    let d = vec2<f32>(1.0 / 4096.0, 1.0 / 2048.0) * 0.75;
+    return 0.5 * (
         textureSampleLevel(t_day, s_earth, vec2<f32>(fract(uv.x - d.x), clamp(uv.y - d.y, 0.001, 0.999)), 0.0).rgb +
-        textureSampleLevel(t_day, s_earth, vec2<f32>(fract(uv.x + d.x), clamp(uv.y - d.y, 0.001, 0.999)), 0.0).rgb +
-        textureSampleLevel(t_day, s_earth, vec2<f32>(fract(uv.x - d.x), clamp(uv.y + d.y, 0.001, 0.999)), 0.0).rgb +
         textureSampleLevel(t_day, s_earth, vec2<f32>(fract(uv.x + d.x), clamp(uv.y + d.y, 0.001, 0.999)), 0.0).rgb
     );
 }
 
-fn sample_cloud_density(n: vec3<f32>, cloud_lon: f32, high_res: bool) -> f32 {
-    let uv = sphere_uv(n, cloud_lon);
-    let lat_scale = max(sqrt(max(1.0 - n.y * n.y, 0.04)), 0.2);
+// Lightweight 2-octave fbm for high-frequency cloud wisps (octaves 3-4 are sub-pixel on 720p/1080p).
+fn fbm2(p: vec2<f32>) -> f32 {
+    return 0.667 * noise2(p) + 0.333 * noise2(p * 2.05 + vec2<f32>(13.1, 7.7));
+}
 
+fn sample_cloud_fast(uv: vec2<f32>, lat_scale: f32, high_res: bool) -> vec2<f32> {
     let p_base = vec2<f32>(uv.x * 640.0 * lat_scale, uv.y * 320.0);
-    let f1 = fbm(p_base);
+    let f1 = fbm2(p_base);
     let f2 = noise2(p_base * 2.9 + vec2<f32>(f1 * 2.1, -f1 * 1.7));
     let uv_warped = vec2<f32>(
         fract(uv.x + (f1 - 0.5) * 0.0011 / lat_scale),
@@ -73,14 +74,15 @@ fn sample_cloud_density(n: vec3<f32>, cloud_lon: f32, high_res: bool) -> f32 {
     );
     let raw_c = smoothstep(0.05, 0.96, textureSampleLevel(t_masks, s_earth, uv_warped, 0.0).r);
 
+    var density = 0.0;
     if (!high_res) {
-        let mackerel = noise2(p_base * vec2<f32>(1.4, 2.8) + vec2<f32>(f1 * 2.6, -f2 * 1.9));
-        let wispy = 0.74 + 0.30 * f1 + 0.22 * mackerel;
-        return clamp(pow(raw_c, 1.15) * wispy, 0.0, 1.0);
+        let wispy = 0.76 + 0.32 * f1 + 0.20 * f2;
+        density = clamp(pow(raw_c, 1.15) * wispy, 0.0, 1.0);
+    } else {
+        let micro = 0.78 + 0.30 * f1 + 0.18 * f2;
+        density = clamp(pow(raw_c, 1.02) * micro, 0.0, 1.0);
     }
-
-    let micro = 0.78 + 0.30 * f1 + 0.18 * f2;
-    return clamp(pow(raw_c, 1.02) * micro, 0.0, 1.0);
+    return vec2<f32>(density, raw_c);
 }
 
 fn aces_raw(x: vec3<f32>) -> vec3<f32> {
@@ -318,145 +320,165 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         let view_dir = -rd;
         let ndv = max(dot(n_world, view_dir), 0.0);
         let ndl = dot(n_world, sun_dir);
-
-        let n_geo = rot_x(n_world, tilt);
-        let uv_surf = sphere_uv(n_geo, surf_lon);
-        let day_tex = sample_day_rgb(uv_surf, high_res);
-        let masks = textureSampleLevel(t_masks, s_earth, uv_surf, 0.0).rgb;
-        let water_mask = smoothstep(0.18, 0.65, masks.g);
-        let city_mask = masks.b;
-
-        let sun_geo = rot_x(sun_dir, tilt);
-        var topo_bump = 1.0;
-        if (water_mask < 0.5) {
-            let bump_step = select(0.0015, 0.0010, high_res);
-            let uv_sun = sphere_uv(normalize(n_geo + sun_geo * bump_step), surf_lon);
-            let l0 = dot(day_tex, vec3<f32>(0.333));
-            let l1 = dot(sample_day_rgb(uv_sun, high_res), vec3<f32>(0.333));
-            let bump_strength = select(2.55, 2.05, high_res);
-            topo_bump = clamp(1.0 + (l0 - l1) * bump_strength, 0.62, 1.45);
-        }
-
-        // Sun-elevation factor (`gaia_1080p_t96.png` vs `gaia_1080p_t195.png`):
-        // High sun (`ndl > 0.42`) renders rich cobalt-cerulean oceans & pure crisp white clouds;
-        // grazing sun (`ndl < 0.36`) shifts smoothly into PS3's signature warm dusty-rose twilight!
-        let noon_mix = smoothstep(0.05, 0.48, ndl);
-        let luma_day = dot(day_tex, vec3<f32>(0.299, 0.587, 0.114));
-        var land_col = vec3<f32>(0.0);
-        var ocean_col = vec3<f32>(0.0);
-        if (!high_res) {
-            let land_twilight = mix(vec3<f32>(luma_day), day_tex, 0.36) * vec3<f32>(0.78, 0.63, 0.57) * 0.70;
-            let land_noon = mix(vec3<f32>(luma_day), day_tex, 0.62) * vec3<f32>(0.84, 0.78, 0.68) * 0.78;
-            land_col = mix(land_twilight, land_noon, noon_mix) * topo_bump;
-
-            let ocean_twilight = mix(vec3<f32>(0.003, 0.020, 0.042), vec3<f32>(0.020, 0.105, 0.165), clamp(day_tex.b * 1.45, 0.0, 1.0));
-            let ocean_noon = mix(vec3<f32>(0.008, 0.058, 0.142), vec3<f32>(0.036, 0.215, 0.365), clamp(day_tex.b * 1.55, 0.0, 1.0));
-            ocean_col = mix(ocean_twilight, ocean_noon, noon_mix);
-        } else {
-            land_col = mix(vec3<f32>(luma_day), day_tex, 0.85) * vec3<f32>(0.92, 0.90, 0.86) * 0.84 * topo_bump;
-            ocean_col = mix(
-                vec3<f32>(0.004, 0.028, 0.080),
-                vec3<f32>(0.024, 0.125, 0.255),
-                clamp(day_tex.b * 1.55, 0.0, 1.0),
-            );
-        }
-        let albedo = mix(land_col, ocean_col, water_mask);
-
-        let shadow_n = normalize(n_geo + sun_geo * 0.0085);
-        let cloud_shadow = sample_cloud_density(shadow_n, cloud_lon, high_res);
-        let shadow_factor = 1.0 - cloud_shadow * 0.80;
-
-        let cloud_hit = intersect_sphere(ro, rd, 1.0035);
-        let n_cloud_w = normalize(ro + rd * max(cloud_hit.x, hit.x));
-        let n_cloud_geo = rot_x(n_cloud_w, tilt);
-        let clouds = sample_cloud_density(n_cloud_geo, cloud_lon, high_res);
-
-        let cloud_step = select(0.0019, 0.0022, high_res);
-        let cloud_sun_ahead = sample_cloud_density(normalize(n_cloud_geo + sun_geo * cloud_step), cloud_lon, high_res);
-        let cloud_sun_behind = sample_cloud_density(normalize(n_cloud_geo - sun_geo * cloud_step), cloud_lon, high_res);
-        let cloud_slope = cloud_sun_behind - cloud_sun_ahead;
-        let emboss_gain = select(mix(2.35, 1.45, noon_mix), 1.35, high_res);
-        let cloud_relief = clamp(1.0 + cloud_slope * emboss_gain, 0.34, 1.46);
-
-        let day_lit = smoothstep(-0.08, 0.48, ndl);
-        let twilight = exp(-pow((ndl - 0.05) * 3.8, 2.0));
-
-        let half_v = normalize(sun_dir + view_dir);
-        let ndh = max(dot(n_world, half_v), 0.0);
-        let vdh = max(dot(view_dir, half_v), 0.0);
-        let fresnel_water = 0.12 + 0.88 * pow(1.0 - vdh, 3.2);
-        let swell = 0.58 + 0.85 * smoothstep(0.30, 0.72, fbm(uv_surf * vec2<f32>(150.0, 75.0) + vec2<f32>(t * 0.03, 0.0)));
-        let spec_core = pow(ndh, select(85.0, 120.0, high_res)) * select(22.0, 14.0, high_res) * swell;
-        let spec_sheen = pow(ndh, select(13.0, 28.0, high_res)) * select(1.55, 0.75, high_res) * mix(0.65, 1.0, swell);
-        let sun_glint = (spec_core + spec_sheen)
-            * fresnel_water
-            * water_mask
-            * shadow_factor
-            * (1.0 - clouds * 0.82)
-            * smoothstep(-0.04, 0.22, ndl);
-
-        var planet = albedo * (0.0002 + day_lit * shadow_factor * 1.34);
-        // Warm peachy-rose outer glint blooming to incandescent white core (`gaia_1080p_t96.png` & `t242.png`)!
-        let glint_tint = select(vec3<f32>(1.0, 0.78, 0.80), vec3<f32>(1.0, 0.95, 0.90), high_res);
-        planet += glint_tint * sun_glint * (1.0 + bass * 0.35);
-
-        let cloud_day = smoothstep(-0.10, 0.50, ndl) * cloud_relief;
-        var cloud_tint = vec3<f32>(1.0);
-        if (!high_res) {
-            // Pure white clouds under high sun (`t96`), warming to signature dusty-rose near terminator (`t195`)!
-            let noon_cloud = vec3<f32>(0.95, 0.97, 1.00);
-            let dusk_cloud = vec3<f32>(0.82, 0.58, 0.65);
-            cloud_tint = mix(mix(vec3<f32>(0.90, 0.82, 0.86), noon_cloud, noon_mix), dusk_cloud, twilight * 0.85);
-        } else {
-            cloud_tint = mix(vec3<f32>(0.96, 0.98, 1.00), vec3<f32>(0.98, 0.76, 0.66), twilight * 0.82);
-        }
-
-        // Specular sun reflection blooming warmly across overlying clouds (`t96` & `t326` golden-peach streak)!
-        let cloud_spec = pow(ndh, 32.0) * (0.35 + 0.65 * fresnel_water) * smoothstep(-0.02, 0.28, ndl) * pow(clouds, 0.75) * 9.5;
-        let cloud_spec_tint = select(
-            mix(vec3<f32>(1.0, 0.72, 0.56), vec3<f32>(1.0, 0.88, 0.86), noon_mix),
-            vec3<f32>(1.0, 0.94, 0.88),
-            high_res,
-        );
-        let cloud_col = cloud_tint * cloud_day * select(1.18, 1.26, high_res) + cloud_spec_tint * cloud_spec;
-        planet = mix(planet, cloud_col, clouds * 0.96);
-
-        if (!high_res) {
-            // RSX HDR grazing sunset/glint cloud-crest bloom (`t326` & `silence_still09.png`).
-            let grazing_zone = smoothstep(-0.04, 0.14, ndl) * smoothstep(0.48, 0.14, ndl) * (0.40 + 0.60 * fresnel_water);
-            let peak_trigger = smoothstep(0.56, 0.84, clouds * cloud_relief) * grazing_zone;
-            let mountain_peak = (1.0 - water_mask) * smoothstep(1.18, 1.42, topo_bump) * grazing_zone * 0.60;
-            let rsx_hdr = peak_trigger + mountain_peak;
-            planet += vec3<f32>(1.0, 0.66, 0.56) * pow(rsx_hdr, 1.6) * 3.8;
-
-            // Soft sparse warm-amber night-side city bokeh clusters observed in `look_07_z2.png`
-            // (suppressed during backlit silhouette Sequence 3 so the dark Earth disc stays pure black!).
-            if (!is_diamond_sunrise && !is_lunar_corona) {
-                let night_mask = smoothstep(-0.04, -0.22, ndl) * (1.0 - water_mask * 0.95);
-                let soft_city = pow(city_mask, 2.4) * 0.62;
-                planet += vec3<f32>(1.0, 0.56, 0.20) * soft_city * night_mask * (1.0 - clouds * 0.55);
-            }
-        } else if (!is_diamond_sunrise) {
-            let night_mask = smoothstep(0.06, -0.14, ndl) * (1.0 - water_mask * 0.92);
-            let city_glow = pow(city_mask, 1.70) * 1.65;
-            let city_pin = pow(city_mask, 4.4) * 2.8;
-            let cities = vec3<f32>(1.0, 0.56, 0.28) * city_glow + vec3<f32>(0.80, 0.98, 1.0) * city_pin;
-            let city_vis = select(1.0, 0.25, is_lunar_corona);
-            planet += cities * night_mask * (1.0 - clouds * 0.40) * city_vis * (1.0 + bass * 0.4);
-        }
-
         let limb = 1.0 - ndv;
+
         if (is_diamond_sunrise) {
-            // Backlit Diamond-Ring Sunrise inner limb edge (`gaia_1080p_t290.png`):
-            // Pure pitch-black Earth disc rising abruptly at the very rim (`limb > 0.88`) into
-            // burnt copper-orange -> golden-amber -> blazing white crest beneath the Sun!
+            // Fast path for Sequence 3 backlit silhouette: Earth disc is pitch-black except the
+            // burnt copper-gold-white horizon rim, so skip all surface/cloud/noise work!
             let fwd_align = max(dot(rd, sun_dir), 0.0);
             let crest = pow(fwd_align, 28.0);
             let rim_band = pow(limb, 16.0);
             let inner_copper = vec3<f32>(0.95, 0.36, 0.07) * pow(limb, 10.0) * 1.4;
             let outer_white = mix(vec3<f32>(1.0, 0.68, 0.26), vec3<f32>(1.0, 1.0, 0.98), clamp(crest * (0.45 + 0.95 * p), 0.0, 1.0));
-            planet = inner_copper + outer_white * rim_band * (1.8 + 2.4 * crest);
+            col = inner_copper + outer_white * rim_band * (1.8 + 2.4 * crest);
         } else {
+            let n_geo = rot_x(n_world, tilt);
+            let uv_surf = sphere_uv(n_geo, surf_lon);
+            let masks = textureSampleLevel(t_masks, s_earth, uv_surf, 0.0).rgb;
+            let water_mask = smoothstep(0.18, 0.65, masks.g);
+            let city_mask = masks.b;
+            let sun_geo = rot_x(sun_dir, tilt);
+
+            var planet = vec3<f32>(0.0);
+            var clouds = 0.0;
+            let half_v = normalize(sun_dir + view_dir);
+            let ndh = max(dot(n_world, half_v), 0.0);
+            let noon_mix = smoothstep(0.05, 0.48, ndl);
+
+            if (ndl > -0.10) {
+                let day_tex = sample_day_rgb(uv_surf, high_res);
+
+                var topo_bump = 1.0;
+                if (water_mask < 0.5) {
+                    let bump_step = select(0.0015, 0.0010, high_res);
+                    let uv_sun = sphere_uv(normalize(n_geo + sun_geo * bump_step), surf_lon);
+                    let l0 = dot(day_tex, vec3<f32>(0.333));
+                    let l1 = dot(textureSampleLevel(t_day, s_earth, uv_sun, 0.0).rgb, vec3<f32>(0.333));
+                    let bump_strength = select(2.55, 2.05, high_res);
+                    topo_bump = clamp(1.0 + (l0 - l1) * bump_strength, 0.62, 1.45);
+                }
+
+                // Sun-elevation factor (`gaia_1080p_t96.png` vs `gaia_1080p_t195.png`):
+                // High sun (`ndl > 0.42`) renders rich cobalt-cerulean oceans & pure crisp white clouds;
+                // grazing sun (`ndl < 0.36`) shifts smoothly into PS3's signature warm dusty-rose twilight!
+                let luma_day = dot(day_tex, vec3<f32>(0.299, 0.587, 0.114));
+                var land_col = vec3<f32>(0.0);
+                var ocean_col = vec3<f32>(0.0);
+                if (!high_res) {
+                    let land_twilight = mix(vec3<f32>(luma_day), day_tex, 0.36) * vec3<f32>(0.78, 0.63, 0.57) * 0.70;
+                    let land_noon = mix(vec3<f32>(luma_day), day_tex, 0.62) * vec3<f32>(0.84, 0.78, 0.68) * 0.78;
+                    land_col = mix(land_twilight, land_noon, noon_mix) * topo_bump;
+
+                    let ocean_twilight = mix(vec3<f32>(0.003, 0.020, 0.042), vec3<f32>(0.020, 0.105, 0.165), clamp(day_tex.b * 1.45, 0.0, 1.0));
+                    let ocean_noon = mix(vec3<f32>(0.008, 0.058, 0.142), vec3<f32>(0.036, 0.215, 0.365), clamp(day_tex.b * 1.55, 0.0, 1.0));
+                    ocean_col = mix(ocean_twilight, ocean_noon, noon_mix);
+                } else {
+                    land_col = mix(vec3<f32>(luma_day), day_tex, 0.85) * vec3<f32>(0.92, 0.90, 0.86) * 0.84 * topo_bump;
+                    ocean_col = mix(
+                        vec3<f32>(0.004, 0.028, 0.080),
+                        vec3<f32>(0.024, 0.125, 0.255),
+                        clamp(day_tex.b * 1.55, 0.0, 1.0),
+                    );
+                }
+                let albedo = mix(land_col, ocean_col, water_mask);
+
+                // Direct texture fetch for cloud shadow (avoids a full second 4-octave fbm!).
+                let uv_shadow = sphere_uv(normalize(n_geo + sun_geo * 0.0085), cloud_lon);
+                let cloud_shadow = smoothstep(0.05, 0.96, textureSampleLevel(t_masks, s_earth, uv_shadow, 0.0).r);
+                let shadow_factor = 1.0 - cloud_shadow * 0.80;
+
+                let cloud_hit = intersect_sphere(ro, rd, 1.0035);
+                let n_cloud_w = normalize(ro + rd * max(cloud_hit.x, hit.x));
+                let n_cloud_geo = rot_x(n_cloud_w, tilt);
+                let uv_cloud = sphere_uv(n_cloud_geo, cloud_lon);
+                let lat_scale = max(sqrt(max(1.0 - n_cloud_geo.y * n_cloud_geo.y, 0.04)), 0.2);
+                let cloud_res = sample_cloud_fast(uv_cloud, lat_scale, high_res);
+                clouds = cloud_res.x;
+
+                // Cloud embossing slope via 2 direct mask taps instead of 2 full procedural fbm calls!
+                let cloud_step = select(0.0019, 0.0022, high_res);
+                let uv_c_ahead = sphere_uv(normalize(n_cloud_geo + sun_geo * cloud_step), cloud_lon);
+                let uv_c_behind = sphere_uv(normalize(n_cloud_geo - sun_geo * cloud_step), cloud_lon);
+                let cloud_sun_ahead = smoothstep(0.05, 0.96, textureSampleLevel(t_masks, s_earth, uv_c_ahead, 0.0).r);
+                let cloud_sun_behind = smoothstep(0.05, 0.96, textureSampleLevel(t_masks, s_earth, uv_c_behind, 0.0).r);
+                let cloud_slope = cloud_sun_behind - cloud_sun_ahead;
+                let emboss_gain = select(mix(2.35, 1.45, noon_mix), 1.35, high_res);
+                let cloud_relief = clamp(1.0 + cloud_slope * emboss_gain, 0.34, 1.46);
+
+                let day_lit = smoothstep(-0.08, 0.48, ndl);
+                let twilight = exp(-pow((ndl - 0.05) * 3.8, 2.0));
+
+                let vdh = max(dot(view_dir, half_v), 0.0);
+                let fresnel_water = 0.12 + 0.88 * pow(1.0 - vdh, 3.2);
+                // Only evaluate ocean swell noise where ocean specular glint is actually visible!
+                var sun_glint = 0.0;
+                if (water_mask > 0.02 && ndh > 0.55 && ndl > -0.04) {
+                    let swell = 0.58 + 0.85 * smoothstep(0.30, 0.72, fbm2(uv_surf * vec2<f32>(150.0, 75.0) + vec2<f32>(t * 0.03, 0.0)));
+                    let spec_core = pow(ndh, select(85.0, 120.0, high_res)) * select(22.0, 14.0, high_res) * swell;
+                    let spec_sheen = pow(ndh, select(13.0, 28.0, high_res)) * select(1.55, 0.75, high_res) * mix(0.65, 1.0, swell);
+                    sun_glint = (spec_core + spec_sheen)
+                        * fresnel_water
+                        * water_mask
+                        * shadow_factor
+                        * (1.0 - clouds * 0.82)
+                        * smoothstep(-0.04, 0.22, ndl);
+                }
+
+                planet = albedo * (0.0002 + day_lit * shadow_factor * 1.34);
+                // Warm peachy-rose outer glint blooming to incandescent white core (`gaia_1080p_t96.png` & `t242.png`)!
+                let glint_tint = select(vec3<f32>(1.0, 0.78, 0.80), vec3<f32>(1.0, 0.95, 0.90), high_res);
+                planet += glint_tint * sun_glint * (1.0 + bass * 0.35);
+
+                let cloud_day = smoothstep(-0.10, 0.50, ndl) * cloud_relief;
+                var cloud_tint = vec3<f32>(1.0);
+                if (!high_res) {
+                    // Pure white clouds under high sun (`t96`), warming to signature dusty-rose near terminator (`t195`)!
+                    let noon_cloud = vec3<f32>(0.95, 0.97, 1.00);
+                    let dusk_cloud = vec3<f32>(0.82, 0.58, 0.65);
+                    cloud_tint = mix(mix(vec3<f32>(0.90, 0.82, 0.86), noon_cloud, noon_mix), dusk_cloud, twilight * 0.85);
+                } else {
+                    cloud_tint = mix(vec3<f32>(0.96, 0.98, 1.00), vec3<f32>(0.98, 0.76, 0.66), twilight * 0.82);
+                }
+
+                // Specular sun reflection blooming warmly across overlying clouds (`t96` & `t326` golden-peach streak)!
+                let cloud_spec = pow(ndh, 32.0) * (0.35 + 0.65 * fresnel_water) * smoothstep(-0.02, 0.28, ndl) * pow(clouds, 0.75) * 9.5;
+                let cloud_spec_tint = select(
+                    mix(vec3<f32>(1.0, 0.72, 0.56), vec3<f32>(1.0, 0.88, 0.86), noon_mix),
+                    vec3<f32>(1.0, 0.94, 0.88),
+                    high_res,
+                );
+                let cloud_col = cloud_tint * cloud_day * select(1.18, 1.26, high_res) + cloud_spec_tint * cloud_spec;
+                planet = mix(planet, cloud_col, clouds * 0.96);
+
+                if (!high_res) {
+                    // RSX HDR grazing sunset/glint cloud-crest bloom (`t326` & `silence_still09.png`).
+                    let grazing_zone = smoothstep(-0.04, 0.14, ndl) * smoothstep(0.48, 0.14, ndl) * (0.40 + 0.60 * fresnel_water);
+                    let peak_trigger = smoothstep(0.56, 0.84, clouds * cloud_relief) * grazing_zone;
+                    let mountain_peak = (1.0 - water_mask) * smoothstep(1.18, 1.42, topo_bump) * grazing_zone * 0.60;
+                    let rsx_hdr = peak_trigger + mountain_peak;
+                    planet += vec3<f32>(1.0, 0.66, 0.56) * pow(rsx_hdr, 1.6) * 3.8;
+                }
+            } else {
+                // Fast night-side cloud occlusion without procedural fbm.
+                clouds = smoothstep(0.05, 0.96, masks.r);
+            }
+
+            if (!high_res) {
+                // Soft sparse warm-amber night-side city bokeh clusters observed in `look_07_z2.png`.
+                if (!is_lunar_corona && ndl < -0.04) {
+                    let night_mask = smoothstep(-0.04, -0.22, ndl) * (1.0 - water_mask * 0.95);
+                    let soft_city = pow(city_mask, 2.4) * 0.62;
+                    planet += vec3<f32>(1.0, 0.56, 0.20) * soft_city * night_mask * (1.0 - clouds * 0.55);
+                }
+            } else if (ndl < 0.06) {
+                let night_mask = smoothstep(0.06, -0.14, ndl) * (1.0 - water_mask * 0.92);
+                let city_glow = pow(city_mask, 1.70) * 1.65;
+                let city_pin = pow(city_mask, 4.4) * 2.8;
+                let cities = vec3<f32>(1.0, 0.56, 0.28) * city_glow + vec3<f32>(0.80, 0.98, 1.0) * city_pin;
+                let city_vis = select(1.0, 0.25, is_lunar_corona);
+                planet += cities * night_mask * (1.0 - clouds * 0.40) * city_vis * (1.0 + bass * 0.4);
+            }
+
             let sun_limb = smoothstep(-0.26, 0.34, ndl);
             let horn_sunset = exp(-pow((ndl + 0.06) * 7.0, 2.0)) * pow(limb, 4.5);
             let eclipse_warm = select(0.0, smoothstep(0.55, 0.0, p), is_lunar_corona);
@@ -478,9 +500,9 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
             planet = mix(planet, aerial_col, aerial);
             planet += rim_tint * rim_cyan * (1.0 + high * 0.25);
             planet += mix(vec3<f32>(0.92, 0.99, 1.0), vec3<f32>(1.0, 0.72, 0.46), clamp(eclipse_warm * 0.6 + horn_sunset, 0.0, 1.0)) * rim_white;
-        }
 
-        col = planet;
+            col = planet;
+        }
     } else if (atmo_hit.x > 0.0 || atmo_hit.y > 0.0) {
         let t_closest = max(-dot(ro, rd), 0.0);
         let p_closest = ro + rd * t_closest;

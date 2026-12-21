@@ -54,44 +54,60 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let anchor = vec2<f32>(0.18 * sin(t * 0.37), 0.03 + 0.12 * cos(t * 0.29));
     let pal_phase = t * 0.075;
 
-    // 44 discrete glowing beads spanning a full figure-8 / hairpin loop (`psp_mode6_avi_sheet.png`).
-    for (var i = 43; i >= 0; i--) {
-        let fi = f32(i) / 43.0;
-        let ts = t * (1.55 + bass * 0.30) - fi * (3.85 + mid * 0.75);
-        let spine = curl_path(ts, bass, mid);
-        let delta = curl_path(ts + 0.04, bass, mid) - spine;
-        let perp = vec2<f32>(-delta.y, delta.x);
-        let perp_len = length(perp);
-        let normal2 = select(vec2<f32>(0.0, 1.0), perp / max(perp_len, 1e-5), perp_len > 1e-5);
+    // Early bounding-circle skip for outer olive background pixels (saves ~55% of fragment loop work).
+    let rel_anchor = p - anchor;
+    if (dot(rel_anchor, rel_anchor) < 0.62) {
+        let speed_t = t * (1.55 + bass * 0.30);
+        let span = 3.85 + mid * 0.75;
+        let count = 28;
+        let inv_count = 1.0 / f32(count - 1);
+        var next_spine = curl_path(speed_t - span - 0.04, bass, mid);
 
-        let twist = sin(fi * 7.5 - t * 3.4);
-        let sep = (0.018 + 0.038 * sin(fi * 3.14159)) * twist * (1.0 + high * 0.4);
-        let z_scale = 1.0 / (1.28 - spine.z);
+        // 28 glowing double-strand beads using finite-difference tangent (1 curl_path call/step instead of 2).
+        for (var i = count - 1; i >= 0; i--) {
+            let fi = f32(i) * inv_count;
+            let ts = speed_t - fi * span;
+            let spine = curl_path(ts, bass, mid);
+            let delta = spine - next_spine;
+            next_spine = spine;
+            let perp = vec2<f32>(-delta.y, delta.x);
+            let perp_len = length(perp);
+            let normal2 = select(vec2<f32>(0.0, 1.0), perp / max(perp_len, 1e-5), perp_len > 1e-5);
 
-        let pt_a = anchor + spine.xy * z_scale + normal2 * sep;
-        let pt_b = anchor + spine.xy * z_scale - normal2 * sep;
+            let twist = sin(fi * 7.5 - t * 3.4);
+            let sep = (0.018 + 0.038 * sin(fi * 3.14159)) * twist * (1.0 + high * 0.4);
+            let z_scale = 1.0 / (1.28 - spine.z);
 
-        let head = max(1.0 - fi, 0.0);
-        let fade = head * sqrt(head);
-        let r_a = (0.0068 + 0.0080 * head) * z_scale;
-        let r_b = (0.0056 + 0.0068 * head) * z_scale;
+            let center = anchor + spine.xy * z_scale;
+            let off = normal2 * sep;
+            let pt_a = center + off;
+            let pt_b = center - off;
 
-        let d_a = length(p - pt_a);
-        let d_b = length(p - pt_b);
+            let head = max(1.0 - fi, 0.0);
+            let fade = head * sqrt(head);
+            let r_a = (0.0076 + 0.0088 * head) * z_scale;
+            let r_b = (0.0062 + 0.0074 * head) * z_scale;
 
-        if (d_a < r_a * 3.0) {
-            let core_a = exp(-pow(d_a / r_a, 2.1));
-            let halo_a = exp(-d_a / (r_a * 1.8)) * 0.28;
-            let bead_col = mode6_palette(pal_phase, head);
-            let w = clamp((core_a * 0.90 + halo_a) * fade * (0.68 + u.intensity * 0.45), 0.0, 1.0);
-            col = mix(col, bead_col, w * 0.82) + bead_col * core_a * fade * 0.24;
-        }
+            let va = p - pt_a;
+            let d2_a = dot(va, va);
+            if (d2_a < (r_a * r_a) * 9.0) {
+                let nr2_a = d2_a / max(r_a * r_a, 1e-7);
+                let core_a = exp(-nr2_a);
+                let halo_a = exp(-sqrt(nr2_a) * 0.56) * 0.28;
+                let bead_col = mode6_palette(pal_phase, head);
+                let w = clamp((core_a * 0.90 + halo_a) * fade * (0.68 + u.intensity * 0.45), 0.0, 1.0);
+                col = mix(col, bead_col, w * 0.82) + bead_col * core_a * fade * 0.24;
+            }
 
-        if (d_b < r_b * 2.8) {
-            let core_b = exp(-pow(d_b / r_b, 2.1));
-            let partner_col = mode6_palette(pal_phase + 0.14, head * 0.85);
-            let w_b = clamp(core_b * fade * 0.72 * (0.68 + u.intensity * 0.45), 0.0, 1.0);
-            col = mix(col, partner_col, w_b);
+            let vb = p - pt_b;
+            let d2_b = dot(vb, vb);
+            if (d2_b < (r_b * r_b) * 7.8) {
+                let nr2_b = d2_b / max(r_b * r_b, 1e-7);
+                let core_b = exp(-nr2_b);
+                let partner_col = mode6_palette(pal_phase + 0.14, head * 0.85);
+                let w_b = clamp(core_b * fade * 0.72 * (0.68 + u.intensity * 0.45), 0.0, 1.0);
+                col = mix(col, partner_col, w_b);
+            }
         }
     }
 

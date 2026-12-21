@@ -80,7 +80,7 @@ FRONT_DIR="${BRAND_DIR}/App Icon.imagestack/Front.imagestacklayer/Content.images
 SHELF_DIR="${BRAND_DIR}/Top Shelf Image.imageset"
 mkdir -p "${BACK_DIR}" "${FRONT_DIR}" "${SHELF_DIR}"
 
-GAIA_IMG="${ROOT_DIR}/docs/images/ps3-gaia-flyby.jpg"
+GAIA_IMG="${TVOS_DIR}/Resources/icon_master.png"
 
 sips -s format png -z 240 400 "${GAIA_IMG}" --out "${BACK_DIR}/back_1x.png" >/dev/null
 sips -s format png -z 480 800 "${GAIA_IMG}" --out "${BACK_DIR}/back_2x.png" >/dev/null

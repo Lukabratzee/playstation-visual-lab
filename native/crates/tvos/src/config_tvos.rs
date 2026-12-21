@@ -65,7 +65,7 @@ impl TvosRenderScale {
         let target_h = match self {
             Self::Turbo540p => 540,
             Self::Ps3Native720p => 720,
-            Self::FullHd1080p => return [surface_w.max(1), surface_h.max(1)],
+            Self::FullHd1080p => 1080,
         };
         if surface_h <= target_h {
             return [surface_w.max(1), surface_h.max(1)];

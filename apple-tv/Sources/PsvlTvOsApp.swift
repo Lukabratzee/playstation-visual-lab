@@ -15,8 +15,9 @@ final class PsvlTvOsViewController: UIViewController {
     override func loadView() {
         metalView = MetalHostView(frame: UIScreen.main.bounds)
         metalView.backgroundColor = .black
-        metalView.contentScaleFactor = UIScreen.main.scale
-        metalView.metalLayer.contentsScale = UIScreen.main.scale
+        let nativeScale = max(UIScreen.main.scale, UIScreen.main.nativeScale)
+        metalView.contentScaleFactor = nativeScale
+        metalView.metalLayer.contentsScale = nativeScale
         metalView.metalLayer.pixelFormat = .bgra8Unorm
         metalView.metalLayer.framebufferOnly = true
         metalView.metalLayer.maximumDrawableCount = 3

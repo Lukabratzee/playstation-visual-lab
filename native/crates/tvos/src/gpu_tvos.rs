@@ -1,4 +1,4 @@
-//! Native Metal `wgpu` renderer (`CAMetalLayer`) + lazy scene loader + `egui` HUD for Apple TV (tvOS).
+//! Native Metal `wgpu` renderer (`CAMetalLayer`) + scaled shader target + native-1080p `egui` HUD for Apple TV.
 
 use std::error::Error;
 use std::ffi::c_void;
@@ -11,9 +11,143 @@ use crate::audio_tvos::TvosAudioRouter;
 use crate::osd::TvosController;
 use crate::overlay::{TvosOverlayParams, TvosOverlayRenderer};
 
+const BLIT_WGSL: &str = r#"
+@group(0) @binding(0) var t_src: texture_2d<f32>;
+@group(0) @binding(1) var s_lin: sampler;
+
+struct VsOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) index: u32) -> VsOut {
+    let uv = vec2<f32>(f32((index << 1u) & 2u), f32(index & 2u));
+    var out: VsOut;
+    out.pos = vec4<f32>(uv * 2.0 - 1.0, 0.0, 1.0);
+    out.uv = vec2<f32>(uv.x, 1.0 - uv.y);
+    return out;
+}
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(textureSampleLevel(t_src, s_lin, in.uv, 0.0).rgb, 1.0);
+}
+"#;
+
+struct ScaledTarget {
+    size: [u32; 2],
+    view: wgpu::TextureView,
+    blit_bg: wgpu::BindGroup,
+}
+
+struct BlitPass {
+    bgl: wgpu::BindGroupLayout,
+    pipeline: wgpu::RenderPipeline,
+    sampler: wgpu::Sampler,
+    target: Option<ScaledTarget>,
+}
+
+impl BlitPass {
+    fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Self {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("tvos_scene_blit"),
+            source: wgpu::ShaderSource::Wgsl(BLIT_WGSL.into()),
+        });
+        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("tvos_scene_blit_bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("tvos_scene_blit_layout"),
+            bind_group_layouts: &[&bgl],
+            push_constant_ranges: &[],
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("tvos_scene_blit_pipe"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: target_format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("tvos_scene_blit_sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::FilterMode::Nearest,
+            ..Default::default()
+        });
+        Self { bgl, pipeline, sampler, target: None }
+    }
+
+    fn ensure_target(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat, size: [u32; 2]) {
+        if self.target.as_ref().is_none_or(|t| t.size != size) {
+            let tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("tvos_scaled_scene"),
+                size: wgpu::Extent3d { width: size[0].max(1), height: size[1].max(1), depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+            let blit_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("tvos_scene_blit_bg"),
+                layout: &self.bgl,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                ],
+            });
+            self.target = Some(ScaledTarget { size, view, blit_bg });
+        }
+    }
+}
+
 pub struct TvosGpuRenderer {
     overlay: TvosOverlayRenderer,
     persistence: PersistencePass,
+    blit: BlitPass,
     active_scene: Option<(SceneId, Box<dyn Scene>)>,
     egui_ctx: egui::Context,
     egui_renderer: egui_wgpu::Renderer,
@@ -55,19 +189,21 @@ impl TvosGpuRenderer {
             width: width.max(1),
             height: height.max(1),
             present_mode: wgpu::PresentMode::AutoVsync,
-            desired_maximum_frame_latency: 2,
+            desired_maximum_frame_latency: 3,
             alpha_mode: caps.alpha_modes[0],
             view_formats: vec![],
         };
         surface.configure(&device, &config);
 
         let persistence = PersistencePass::new(&device, format);
+        let blit = BlitPass::new(&device, format);
         let egui_ctx = egui::Context::default();
         let egui_renderer = egui_wgpu::Renderer::new(&device, format, egui_wgpu::RendererOptions::default());
 
         Ok(Self {
             overlay: TvosOverlayRenderer::new(),
             persistence,
+            blit,
             active_scene: None,
             egui_ctx,
             egui_renderer,
@@ -183,15 +319,13 @@ impl TvosGpuRenderer {
         let extra_commands =
             self.egui_renderer.update_buffers(&self.device, &self.queue, &mut encoder, &paint_jobs, &screen);
 
+        let scene_vp = ctrl.render_scale.scaled_viewport(width, height);
+        let use_scaled = scene_vp != [width, height];
+
         if let Some((_, ref mut active_scene)) = self.active_scene {
             active_scene.update(
                 &self.queue,
-                &FrameInputs {
-                    clock: &ctrl.clock,
-                    spectrum: &spectrum,
-                    settings: &ctrl.settings,
-                    viewport: [width, height],
-                },
+                &FrameInputs { clock: &ctrl.clock, spectrum: &spectrum, settings: &ctrl.settings, viewport: scene_vp },
             );
             let sim_dt = if ctrl.clock.is_paused() {
                 0.0
@@ -200,17 +334,53 @@ impl TvosGpuRenderer {
             } else {
                 1.0 / 60.0
             };
-            self.persistence.render_scene(
-                &self.device,
-                &self.queue,
-                &mut encoder,
-                ctrl.scene,
-                active_scene.as_ref(),
-                &ctrl.settings,
-                &view,
-                [width, height],
-                sim_dt,
-            );
+
+            if use_scaled {
+                self.blit.ensure_target(&self.device, self.config.format, scene_vp);
+                let target = self.blit.target.as_ref().expect("target ensured");
+                self.persistence.render_scene(
+                    &self.device,
+                    &self.queue,
+                    &mut encoder,
+                    ctrl.scene,
+                    active_scene.as_ref(),
+                    &ctrl.settings,
+                    &target.view,
+                    scene_vp,
+                    sim_dt,
+                );
+                let mut blit_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("psvl_tvos_upscale_blit"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                blit_pass.set_pipeline(&self.blit.pipeline);
+                blit_pass.set_bind_group(0, &target.blit_bg, &[]);
+                blit_pass.draw(0..3, 0..1);
+            } else {
+                self.blit.target = None;
+                self.persistence.render_scene(
+                    &self.device,
+                    &self.queue,
+                    &mut encoder,
+                    ctrl.scene,
+                    active_scene.as_ref(),
+                    &ctrl.settings,
+                    &view,
+                    [width, height],
+                    sim_dt,
+                );
+            }
         }
         {
             let mut pass = encoder

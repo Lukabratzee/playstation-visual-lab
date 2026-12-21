@@ -72,6 +72,96 @@ xcrun --sdk appletvos swiftc \
 
 cp "${TVOS_DIR}/Info.plist" "${APP_BUNDLE}/Info.plist"
 
+echo "==> Generating 3D Parallax Apple TV App Icon & Top Shelf Banner (Assets.car via actool)..."
+ASSETS_DIR="${WORK_DIR}/Assets.xcassets"
+BRAND_DIR="${ASSETS_DIR}/App Icon & Top Shelf Image.brandassets"
+BACK_DIR="${BRAND_DIR}/App Icon.imagestack/Back.imagestacklayer/Content.imageset"
+FRONT_DIR="${BRAND_DIR}/App Icon.imagestack/Front.imagestacklayer/Content.imageset"
+SHELF_DIR="${BRAND_DIR}/Top Shelf Image.imageset"
+mkdir -p "${BACK_DIR}" "${FRONT_DIR}" "${SHELF_DIR}"
+
+GAIA_IMG="${ROOT_DIR}/docs/images/ps3-gaia-flyby.jpg"
+
+sips -s format png -z 240 400 "${GAIA_IMG}" --out "${BACK_DIR}/back_1x.png" >/dev/null
+sips -s format png -z 480 800 "${GAIA_IMG}" --out "${BACK_DIR}/back_2x.png" >/dev/null
+# Generate crisp transparent Front layer PNGs so Gaia Earth shines cleanly through tvOS's 2-layer imagestack
+python3 - "${FRONT_DIR}/front_1x.png" "${FRONT_DIR}/front_2x.png" <<'PY'
+import struct, sys, zlib
+def write_blank_png(path, w, h):
+    raw = b"".join(b"\x00" + b"\x00" * (w * 4) for _ in range(h))
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+write_blank_png(sys.argv[1], 400, 240)
+write_blank_png(sys.argv[2], 800, 480)
+PY
+sips -s format png -z 720 1920 "${GAIA_IMG}" --out "${SHELF_DIR}/shelf_1x.png" >/dev/null
+
+cat > "${ASSETS_DIR}/Contents.json" <<'JSON'
+{"info":{"author":"xcode","version":1}}
+JSON
+cat > "${BRAND_DIR}/Contents.json" <<'JSON'
+{
+  "assets": [
+    {"filename": "App Icon.imagestack", "idiom": "tv", "role": "primary-app-icon", "size": "400x240"},
+    {"filename": "Top Shelf Image.imageset", "idiom": "tv", "role": "top-shelf-image", "size": "1920x720"}
+  ],
+  "info": {"author": "xcode", "version": 1}
+}
+JSON
+cat > "${BRAND_DIR}/App Icon.imagestack/Contents.json" <<'JSON'
+{
+  "info": {"author": "xcode", "version": 1},
+  "layers": [
+    {"filename": "Front.imagestacklayer"},
+    {"filename": "Back.imagestacklayer"}
+  ]
+}
+JSON
+cat > "${BRAND_DIR}/App Icon.imagestack/Back.imagestacklayer/Contents.json" <<'JSON'
+{"info":{"author":"xcode","version":1}}
+JSON
+cat > "${BRAND_DIR}/App Icon.imagestack/Front.imagestacklayer/Contents.json" <<'JSON'
+{"info":{"author":"xcode","version":1}}
+JSON
+cat > "${BACK_DIR}/Contents.json" <<'JSON'
+{
+  "images": [
+    {"filename": "back_1x.png", "idiom": "tv", "scale": "1x"},
+    {"filename": "back_2x.png", "idiom": "tv", "scale": "2x"}
+  ],
+  "info": {"author": "xcode", "version": 1}
+}
+JSON
+cat > "${FRONT_DIR}/Contents.json" <<'JSON'
+{
+  "images": [
+    {"filename": "front_1x.png", "idiom": "tv", "scale": "1x"},
+    {"filename": "front_2x.png", "idiom": "tv", "scale": "2x"}
+  ],
+  "info": {"author": "xcode", "version": 1}
+}
+JSON
+cat > "${SHELF_DIR}/Contents.json" <<'JSON'
+{
+  "images": [
+    {"filename": "shelf_1x.png", "idiom": "tv", "scale": "1x"}
+  ],
+  "info": {"author": "xcode", "version": 1}
+}
+JSON
+
+xcrun actool \
+  --platform appletvos \
+  --minimum-deployment-target "${TVOS_DEPLOYMENT_TARGET}" \
+  --app-icon "App Icon & Top Shelf Image" \
+  --output-partial-info-plist "${WORK_DIR}/partial.plist" \
+  --compile "${APP_BUNDLE}" \
+  "${ASSETS_DIR}" >/dev/null
+/usr/libexec/PlistBuddy -c "Merge ${WORK_DIR}/partial.plist" "${APP_BUNDLE}/Info.plist" 2>/dev/null || true
+
 # Optionally embed local private Plex token/servers when EMBED_LOCAL_PLEX=1 (never for public builds!)
 PLEX_TXT="${HOME}/.config/psvl/plex.txt"
 if [ "${EMBED_LOCAL_PLEX:-0}" = "1" ] && [ -f "${PLEX_TXT}" ]; then

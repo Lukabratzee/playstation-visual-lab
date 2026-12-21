@@ -18,6 +18,8 @@ final class PsvlTvOsViewController: UIViewController {
         metalView.contentScaleFactor = UIScreen.main.scale
         metalView.metalLayer.contentsScale = UIScreen.main.scale
         metalView.metalLayer.pixelFormat = .bgra8Unorm
+        metalView.metalLayer.framebufferOnly = true
+        metalView.metalLayer.maximumDrawableCount = 3
         view = metalView
     }
 
@@ -107,6 +109,7 @@ final class PsvlTvOsViewController: UIViewController {
     private func startRenderLoop() {
         if displayLink != nil { return }
         let link = CADisplayLink(target: self, selector: #selector(onVSync))
+        link.preferredFramesPerSecond = 60
         link.add(to: .main, forMode: .common)
         displayLink = link
     }

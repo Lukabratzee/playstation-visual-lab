@@ -8,6 +8,13 @@
     <string>PlayStation Visual Lab</string>
     <key>CFBundleExecutable</key>
     <string>PlayStationVisualLab</string>
+    <key>CFBundleIconName</key>
+    <string>App Icon</string>
+    <key>CFBundleIcons</key>
+    <dict>
+        <key>CFBundlePrimaryIcon</key>
+        <string>App Icon</string>
+    </dict>
     <key>CFBundleIdentifier</key>
     <string>com.lukabratzee.psvl.tvos</string>
     <key>CFBundleInfoDictionaryVersion</key>

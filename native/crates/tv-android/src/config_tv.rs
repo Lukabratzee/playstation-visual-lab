@@ -7,10 +7,83 @@ use psvl_scenes::SceneId;
 
 use crate::audio_router::TvInputMode;
 
+/// Internal GPU render resolution for procedural shaders (HUD & overlays always render at native 1080p/4K).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TvRenderScale {
+    /// 960x540 internal shaders (4x fewer Mali GPU pixels -> smooth 50-60 FPS, 4x less persistence RAM).
+    #[default]
+    Turbo540p,
+    /// 1280x720 internal shaders (authentic PS3 RSX native resolution, 2.25x fewer pixels).
+    Balanced720p,
+    /// Full native display resolution (1080p/4K).
+    NativeFull,
+}
+
+impl TvRenderScale {
+    pub const ALL: [Self; 3] = [Self::Turbo540p, Self::Balanced720p, Self::NativeFull];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Turbo540p => "540p Turbo (60 FPS)",
+            Self::Balanced720p => "720p Balanced (PS3)",
+            Self::NativeFull => "Native 1080p / 4K",
+        }
+    }
+
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::Turbo540p => "540p",
+            Self::Balanced720p => "720p",
+            Self::NativeFull => "native",
+        }
+    }
+
+    pub fn from_slug(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "540p" | "turbo" => Some(Self::Turbo540p),
+            "720p" | "balanced" => Some(Self::Balanced720p),
+            "native" | "1080p" | "4k" => Some(Self::NativeFull),
+            _ => None,
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Turbo540p => Self::Balanced720p,
+            Self::Balanced720p => Self::NativeFull,
+            Self::NativeFull => Self::Turbo540p,
+        }
+    }
+
+    pub fn prev(self) -> Self {
+        match self {
+            Self::Turbo540p => Self::NativeFull,
+            Self::Balanced720p => Self::Turbo540p,
+            Self::NativeFull => Self::Balanced720p,
+        }
+    }
+
+    /// Compute scaled internal shader dimensions preserving aspect ratio.
+    pub fn scaled_viewport(self, surface_w: u32, surface_h: u32) -> [u32; 2] {
+        let target_h = match self {
+            Self::Turbo540p => 540,
+            Self::Balanced720p => 720,
+            Self::NativeFull => return [surface_w.max(1), surface_h.max(1)],
+        };
+        if surface_h <= target_h {
+            return [surface_w.max(1), surface_h.max(1)];
+        }
+        let scale = target_h as f32 / surface_h as f32;
+        let w = ((surface_w as f32 * scale).round() as u32).max(16);
+        [w, target_h]
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct TvSavedConfig {
     pub scene: SceneId,
     pub input_mode: TvInputMode,
+    pub render_scale: TvRenderScale,
     pub settings: SceneSettings,
 }
 
@@ -19,6 +92,7 @@ impl Default for TvSavedConfig {
         Self {
             scene: SceneId::Ps3XmbWaves,
             input_mode: TvInputMode::Auto,
+            render_scale: TvRenderScale::Turbo540p,
             settings: SceneSettings { fidelity_mode: FidelityMode::Enhanced, ..SceneSettings::default() },
         }
     }
@@ -45,6 +119,11 @@ pub fn load_from(dir: Option<&Path>) -> TvSavedConfig {
             "input_mode" => {
                 if let Some(m) = TvInputMode::from_slug(v) {
                     cfg.input_mode = m;
+                }
+            }
+            "render_scale" => {
+                if let Some(s) = TvRenderScale::from_slug(v) {
+                    cfg.render_scale = s;
                 }
             }
             "theme" => {
@@ -96,7 +175,13 @@ pub fn load_from(dir: Option<&Path>) -> TvSavedConfig {
     cfg
 }
 
-pub fn save_to(dir: Option<&Path>, scene: SceneId, input_mode: TvInputMode, settings: &SceneSettings) {
+pub fn save_to(
+    dir: Option<&Path>,
+    scene: SceneId,
+    input_mode: TvInputMode,
+    render_scale: TvRenderScale,
+    settings: &SceneSettings,
+) {
     let Some(dir) = dir else { return };
     let _ = std::fs::create_dir_all(dir);
     let mode = match settings.fidelity_mode {
@@ -104,9 +189,10 @@ pub fn save_to(dir: Option<&Path>, scene: SceneId, input_mode: TvInputMode, sett
         FidelityMode::Enhanced => "enhanced",
     };
     let body = format!(
-        "scene={}\ninput_mode={}\ntheme={:?}\nmode={}\nsensitivity={:.3}\nreactivity={:.3}\nintensity={:.3}\nretro_pixel_mode={}\npsp_lcd_ghosting={:.3}\ngaia_camera={}\ngaia_high_res={}\noverlay_style={}\noverlay_only_when_playing={}\n",
+        "scene={}\ninput_mode={}\nrender_scale={}\ntheme={:?}\nmode={}\nsensitivity={:.3}\nreactivity={:.3}\nintensity={:.3}\nretro_pixel_mode={}\npsp_lcd_ghosting={:.3}\ngaia_camera={}\ngaia_high_res={}\noverlay_style={}\noverlay_only_when_playing={}\n",
         scene.info().id,
         input_mode.slug(),
+        render_scale.slug(),
         settings.theme,
         mode,
         settings.sensitivity,

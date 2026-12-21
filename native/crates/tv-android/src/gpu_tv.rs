@@ -1,11 +1,11 @@
-//! `wgpu` surface + 10 pre-compiled `psvl-scenes` + `PersistencePass` + `egui` HUD renderer for Android TV.
+//! `wgpu` surface + lazy single-scene loader + scaled internal shader target + native-res `egui` HUD
+//! optimised for low-RAM Smart-TV GPUs (e.g. Sony Bravia ARM Mali-G71 / Mali-G52).
 
 use std::error::Error;
 use std::ptr::NonNull;
 use std::sync::Arc;
 use std::time::Instant;
 
-use psvl_core::SpectrumFrame;
 use psvl_scenes::{FrameInputs, PersistencePass, Scene, SceneId};
 use raw_window_handle::{AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle};
 
@@ -13,10 +13,146 @@ use crate::audio_router::TvAudioRouter;
 use crate::osd::TvController;
 use crate::overlay::{TvOverlayParams, TvOverlayRenderer};
 
+const BLIT_WGSL: &str = r#"
+@group(0) @binding(0) var t_src: texture_2d<f32>;
+@group(0) @binding(1) var s_lin: sampler;
+
+struct VsOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) index: u32) -> VsOut {
+    let uv = vec2<f32>(f32((index << 1u) & 2u), f32(index & 2u));
+    var out: VsOut;
+    out.pos = vec4<f32>(uv * 2.0 - 1.0, 0.0, 1.0);
+    out.uv = vec2<f32>(uv.x, 1.0 - uv.y);
+    return out;
+}
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(textureSampleLevel(t_src, s_lin, in.uv, 0.0).rgb, 1.0);
+}
+"#;
+
+struct ScaledTarget {
+    size: [u32; 2],
+    view: wgpu::TextureView,
+    blit_bg: wgpu::BindGroup,
+}
+
+struct BlitPass {
+    bgl: wgpu::BindGroupLayout,
+    pipeline: wgpu::RenderPipeline,
+    sampler: wgpu::Sampler,
+    target: Option<ScaledTarget>,
+}
+
+impl BlitPass {
+    fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Self {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("tv_scene_blit"),
+            source: wgpu::ShaderSource::Wgsl(BLIT_WGSL.into()),
+        });
+        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("tv_scene_blit_bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("tv_scene_blit_layout"),
+            bind_group_layouts: &[&bgl],
+            push_constant_ranges: &[],
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("tv_scene_blit_pipe"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: target_format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("tv_scene_blit_sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::FilterMode::Nearest,
+            ..Default::default()
+        });
+        Self { bgl, pipeline, sampler, target: None }
+    }
+
+    fn ensure_target(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat, size: [u32; 2]) {
+        let needs_rebuild = self.target.as_ref().is_none_or(|t| t.size != size);
+        if needs_rebuild {
+            let tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("tv_scaled_scene"),
+                size: wgpu::Extent3d { width: size[0].max(1), height: size[1].max(1), depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+            let blit_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("tv_scene_blit_bg"),
+                layout: &self.bgl,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                ],
+            });
+            self.target = Some(ScaledTarget { size, view, blit_bg });
+        }
+    }
+}
+
 pub struct TvGpuRenderer {
     overlay: TvOverlayRenderer,
     persistence: PersistencePass,
-    scenes: Vec<Box<dyn Scene>>,
+    blit: BlitPass,
+    /// Lazy single-scene slot: holds ONLY the active scene so 2 GB RAM TVs keep background music apps alive!
+    active_scene: Option<(SceneId, Box<dyn Scene>)>,
     egui_ctx: egui::Context,
     egui_renderer: egui_wgpu::Renderer,
     device: wgpu::Device,
@@ -39,8 +175,6 @@ impl TvGpuRenderer {
         width: u32,
         height: u32,
     ) -> Result<Self, Box<dyn Error>> {
-        // Try Vulkan first in its own Instance; only open GLES if Vulkan fails so VkSurfaceKHR
-        // and EGLWindowSurface never attach to the same ANativeWindow simultaneously.
         let (device, queue, surface, config, info) =
             match unsafe { try_open_backend(wgpu::Backends::VULKAN, a_native_window, [width, height]) } {
                 Ok(opened) => opened,
@@ -52,30 +186,16 @@ impl TvGpuRenderer {
 
         let backend_label = format!("{:?}", info.backend);
         let format = config.format;
-        let mut scenes: Vec<Box<dyn Scene>> =
-            SceneId::ALL.into_iter().map(|id| psvl_scenes::create(id, &device, format)).collect();
         let persistence = PersistencePass::new(&device, format);
+        let blit = BlitPass::new(&device, format);
         let egui_ctx = egui::Context::default();
         let egui_renderer = egui_wgpu::Renderer::new(&device, format, egui_wgpu::RendererOptions::default());
-
-        // Pre-warm uniform uploads across all 10 visualisers for 0.00 ms instant D-Pad scene flipping.
-        let dummy_clock = psvl_core::AnimationClock::fixed_step(60, psvl_core::DEFAULT_SEED);
-        let dummy_spec = SpectrumFrame::silent(0.0);
-        let dummy_settings = psvl_core::SceneSettings::default();
-        let warm_inputs = FrameInputs {
-            clock: &dummy_clock,
-            spectrum: &dummy_spec,
-            settings: &dummy_settings,
-            viewport: [config.width, config.height],
-        };
-        for s in &mut scenes {
-            s.update(&queue, &warm_inputs);
-        }
 
         Ok(Self {
             overlay: TvOverlayRenderer::new(),
             persistence,
-            scenes,
+            blit,
+            active_scene: None,
             egui_ctx,
             egui_renderer,
             device,
@@ -111,12 +231,18 @@ impl TvGpuRenderer {
         }
         ctrl.tick_timers(now);
 
-        if std::mem::take(&mut ctrl.scene_changed) {
-            self.scenes[ctrl.scene.index()].reset();
+        let need_scene_create = self.active_scene.as_ref().is_none_or(|(id, _)| *id != ctrl.scene);
+        if std::mem::take(&mut ctrl.scene_changed) || need_scene_create {
+            // Drop previous scene first to immediately free GPU buffers/textures before allocating the next one.
+            self.active_scene = None;
+            let scene = psvl_scenes::create(ctrl.scene, &self.device, self.config.format);
+            self.active_scene = Some((ctrl.scene, scene));
             self.persistence.reset();
         }
         if std::mem::take(&mut ctrl.restart_requested) {
-            self.scenes[ctrl.scene.index()].reset();
+            if let Some((_, ref mut scene)) = self.active_scene {
+                scene.reset();
+            }
             self.persistence.reset();
             audio.reset_analyzers();
         }
@@ -140,8 +266,6 @@ impl TvGpuRenderer {
         let suboptimal = output.suboptimal;
         let view = output.texture.create_view(&wgpu::TextureViewDescriptor::default());
 
-        // Scale logical points to a clean ~720p coordinate grid so 1080p (1.5x) and 4K (3.0x)
-        // Sony Bravia panels render razor-sharp HiDPI fonts and console overlays.
         let pixels_per_point = (height as f32 / 720.0).clamp(1.0, 4.0);
         let logical_size = egui::Vec2::new(width as f32 / pixels_per_point, height as f32 / pixels_per_point);
         let canvas_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, logical_size);
@@ -184,34 +308,71 @@ impl TvGpuRenderer {
         let extra_commands =
             self.egui_renderer.update_buffers(&self.device, &self.queue, &mut encoder, &paint_jobs, &screen);
 
-        let active_scene = &mut self.scenes[ctrl.scene.index()];
-        active_scene.update(
-            &self.queue,
-            &FrameInputs {
-                clock: &ctrl.clock,
-                spectrum: &spectrum,
-                settings: &ctrl.settings,
-                viewport: [width, height],
-            },
-        );
-        let sim_dt = if ctrl.clock.is_paused() {
-            0.0
-        } else if dt > 0.0 {
-            dt
-        } else {
-            1.0 / 60.0
-        };
-        self.persistence.render_scene(
-            &self.device,
-            &self.queue,
-            &mut encoder,
-            ctrl.scene,
-            active_scene.as_ref(),
-            &ctrl.settings,
-            &view,
-            [width, height],
-            sim_dt,
-        );
+        let scene_vp = ctrl.render_scale.scaled_viewport(width, height);
+        let use_scaled = scene_vp != [width, height];
+
+        if let Some((_, ref mut active_scene)) = self.active_scene {
+            active_scene.update(
+                &self.queue,
+                &FrameInputs { clock: &ctrl.clock, spectrum: &spectrum, settings: &ctrl.settings, viewport: scene_vp },
+            );
+            let sim_dt = if ctrl.clock.is_paused() {
+                0.0
+            } else if dt > 0.0 {
+                dt
+            } else {
+                1.0 / 60.0
+            };
+
+            if use_scaled {
+                self.blit.ensure_target(&self.device, self.config.format, scene_vp);
+                let target = self.blit.target.as_ref().expect("target ensured");
+                self.persistence.render_scene(
+                    &self.device,
+                    &self.queue,
+                    &mut encoder,
+                    ctrl.scene,
+                    active_scene.as_ref(),
+                    &ctrl.settings,
+                    &target.view,
+                    scene_vp,
+                    sim_dt,
+                );
+                let mut blit_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("psvl_tv_upscale_blit"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                blit_pass.set_pipeline(&self.blit.pipeline);
+                blit_pass.set_bind_group(0, &target.blit_bg, &[]);
+                blit_pass.draw(0..3, 0..1);
+            } else {
+                self.blit.target = None;
+                self.persistence.render_scene(
+                    &self.device,
+                    &self.queue,
+                    &mut encoder,
+                    ctrl.scene,
+                    active_scene.as_ref(),
+                    &ctrl.settings,
+                    &view,
+                    [width, height],
+                    sim_dt,
+                );
+            }
+        }
+
+        // Render PS3/PSP Now Playing overlay & TV OSD at razor-sharp native 1080p/4K over the upscaled visualiser.
         {
             let mut pass = encoder
                 .begin_render_pass(&wgpu::RenderPassDescriptor {

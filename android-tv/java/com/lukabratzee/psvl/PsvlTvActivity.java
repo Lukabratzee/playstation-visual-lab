@@ -34,8 +34,10 @@ import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
 
-import java.nio.ByteBuffer;
 import java.util.List;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Sony Bravia Android TV / Google TV Leanback Host Activity.
@@ -75,6 +77,8 @@ public final class PsvlTvActivity extends Activity
 
     private String mCachedArtIdentity = "";
     private byte[] mCachedArtRgba64 = null;
+    private ScheduledExecutorService mMediaPoller;
+    private volatile MediaController mActiveMediaController;
 
     // Native Rust JNI entrypoints (crates/tv-android/src/android_jni.rs)
     private native void nativeInit(String filesDir);
@@ -132,7 +136,7 @@ public final class PsvlTvActivity extends Activity
             }
         }
         reconcileAudioCapture();
-        pollMediaSessions();
+        startMediaPoller();
         if (mHasSurface) {
             Choreographer.getInstance().postFrameCallback(this);
         }
@@ -142,6 +146,7 @@ public final class PsvlTvActivity extends Activity
     protected void onPause() {
         mResumed = false;
         Choreographer.getInstance().removeFrameCallback(this);
+        stopMediaPoller();
         stopAudioCaptureThread();
         mActiveCaptureMode = CAPTURE_NONE;
         if (mMulticastLock != null && mMulticastLock.isHeld()) {
@@ -212,9 +217,8 @@ public final class PsvlTvActivity extends Activity
         }
         nativeRenderFrame();
         mFrameTick++;
-        if ((mFrameTick % 30L) == 0L) {
+        if ((mFrameTick % 90L) == 0L) {
             reconcileAudioCapture();
-            pollMediaSessions();
         }
         Choreographer.getInstance().postFrameCallback(this);
     }
@@ -235,11 +239,73 @@ public final class PsvlTvActivity extends Activity
                 return true;
             }
         }
+        // Let TV remote Play/Pause, Next, and Previous buttons directly control Spotify / Plex / YouTube Music
+        // playing in the background so you never have to leave PlayStation Visual Lab!
+        if (handleMediaTransportKey(keyCode)) {
+            return true;
+        }
         if (nativeOnKeyDown(keyCode)) {
             reconcileAudioCapture();
             return true;
         }
         return super.onKeyDown(keyCode, event);
+    }
+
+    private boolean handleMediaTransportKey(int keyCode) {
+        MediaController mc = mActiveMediaController;
+        if (mc == null) {
+            return false;
+        }
+        try {
+            MediaController.TransportControls tc = mc.getTransportControls();
+            PlaybackState ps = mc.getPlaybackState();
+            boolean isPlaying = (ps != null && ps.getState() == PlaybackState.STATE_PLAYING);
+            switch (keyCode) {
+                case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+                    if (isPlaying) {
+                        tc.pause();
+                    } else {
+                        tc.play();
+                    }
+                    return true;
+                case KeyEvent.KEYCODE_MEDIA_PLAY:
+                    tc.play();
+                    return true;
+                case KeyEvent.KEYCODE_MEDIA_PAUSE:
+                    tc.pause();
+                    return true;
+                case KeyEvent.KEYCODE_MEDIA_NEXT:
+                case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
+                    tc.skipToNext();
+                    return true;
+                case KeyEvent.KEYCODE_MEDIA_PREVIOUS:
+                case KeyEvent.KEYCODE_MEDIA_REWIND:
+                    tc.skipToPrevious();
+                    return true;
+                default:
+                    return false;
+            }
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private void startMediaPoller() {
+        stopMediaPoller();
+        mMediaPoller = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "psvl-tv-media");
+            t.setDaemon(true);
+            return t;
+        });
+        mMediaPoller.scheduleWithFixedDelay(this::pollMediaSessions, 0, 1500, TimeUnit.MILLISECONDS);
+    }
+
+    private void stopMediaPoller() {
+        ScheduledExecutorService exec = mMediaPoller;
+        mMediaPoller = null;
+        if (exec != null) {
+            exec.shutdownNow();
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -582,14 +648,16 @@ public final class PsvlTvActivity extends Activity
                 continue;
             }
             PlaybackState ps = mc.getPlaybackState();
-            if (ps != null && ps.getState() == PlaybackState.STATE_PLAYING) {
+            int state = (ps != null) ? ps.getState() : PlaybackState.STATE_NONE;
+            if (state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING) {
                 chosen = mc;
                 break;
             }
-            if (chosen == null && mc.getMetadata() != null) {
+            if (chosen == null && state == PlaybackState.STATE_PAUSED && mc.getMetadata() != null) {
                 chosen = mc;
             }
         }
+        mActiveMediaController = chosen;
 
         if (chosen == null) {
             nativeUpdateNowPlaying(false, null, null, null, null, 0L, 0L, false, null);

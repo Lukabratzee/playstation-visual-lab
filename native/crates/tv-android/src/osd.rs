@@ -8,7 +8,7 @@ use psvl_core::{AnimationClock, FidelityMode, SceneSettings, SpectrumFrame};
 use psvl_scenes::{GAIA_CAMERA_NAMES, SceneId};
 
 use crate::audio_router::TvInputMode;
-use crate::config_tv;
+use crate::config_tv::{self, TvRenderScale};
 
 pub const OSD_AUTO_HIDE: Duration = Duration::from_secs(8);
 const TOAST_DURATION: Duration = Duration::from_millis(2800);
@@ -54,6 +54,7 @@ pub enum KeyOutcome {
 pub enum OsdRow {
     Visualiser,
     AudioSource,
+    RenderScale,
     ThemeColor,
     FidelityMode,
     InputGain,
@@ -68,9 +69,10 @@ pub enum OsdRow {
 }
 
 impl OsdRow {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Visualiser,
         Self::AudioSource,
+        Self::RenderScale,
         Self::ThemeColor,
         Self::FidelityMode,
         Self::InputGain,
@@ -88,6 +90,7 @@ impl OsdRow {
         match self {
             Self::Visualiser => "Visualiser",
             Self::AudioSource => "Audio Input",
+            Self::RenderScale => "TV Render Scale",
             Self::ThemeColor => "Theme Colour",
             Self::FidelityMode => "Audio Reactivity",
             Self::InputGain => "Input Gain",
@@ -107,6 +110,7 @@ impl OsdRow {
 pub struct TvController {
     pub scene: SceneId,
     pub input_mode: TvInputMode,
+    pub render_scale: TvRenderScale,
     pub settings: SceneSettings,
     pub clock: AnimationClock,
     pub osd_open: bool,
@@ -126,6 +130,7 @@ impl TvController {
         Self {
             scene: saved.scene,
             input_mode: saved.input_mode,
+            render_scale: saved.render_scale,
             settings: saved.settings,
             clock: AnimationClock::real_time(fresh_seed()),
             osd_open: false,
@@ -317,6 +322,9 @@ impl TvController {
             OsdRow::AudioSource => {
                 self.input_mode = if dir >= 0 { self.input_mode.next() } else { self.input_mode.prev() };
             }
+            OsdRow::RenderScale => {
+                self.render_scale = if dir >= 0 { self.render_scale.next() } else { self.render_scale.prev() };
+            }
             OsdRow::ThemeColor => {
                 self.settings.theme = if dir >= 0 { self.settings.theme.next() } else { self.settings.theme.prev() };
                 self.settings.hue_radians = 0.0;
@@ -375,6 +383,7 @@ impl TvController {
         match row {
             OsdRow::Visualiser => format!("{} · {}", self.scene.info().system, self.scene.info().title),
             OsdRow::AudioSource => self.input_mode.label().to_owned(),
+            OsdRow::RenderScale => self.render_scale.label().to_owned(),
             OsdRow::ThemeColor => self.settings.theme.label().to_owned(),
             OsdRow::FidelityMode => match self.settings.fidelity_mode {
                 FidelityMode::Enhanced => "Enhanced (Audio-Reactive)".into(),
@@ -415,7 +424,7 @@ impl TvController {
     }
 
     fn persist(&self) {
-        config_tv::save_to(self.config_dir.as_deref(), self.scene, self.input_mode, &self.settings);
+        config_tv::save_to(self.config_dir.as_deref(), self.scene, self.input_mode, self.render_scale, &self.settings);
     }
 
     /// Draw the 10-foot TV Quick Settings OSD, remote toast pill, or launch welcome hint.
@@ -434,7 +443,7 @@ impl TvController {
 
         if self.osd_open {
             let panel_w = (470.0 * scale).min(canvas.width() - 48.0 * scale);
-            let panel_h = (580.0 * scale).min(canvas.height() - 48.0 * scale);
+            let panel_h = (610.0 * scale).min(canvas.height() - 40.0 * scale);
             let panel_rect = Rect::from_min_size(
                 Pos2::new(canvas.right() - panel_w - 36.0 * scale, (canvas.height() - panel_h) * 0.5),
                 Vec2::new(panel_w, panel_h),
@@ -502,7 +511,7 @@ impl TvController {
             );
             y += 10.0 * scale;
 
-            let row_h = 33.5 * scale;
+            let row_h = 31.5 * scale;
             let row_radius = CornerRadius::same((7.0 * scale).round() as u8);
             for (idx, &row) in OsdRow::ALL.iter().enumerate() {
                 let selected = idx == self.osd_cursor;

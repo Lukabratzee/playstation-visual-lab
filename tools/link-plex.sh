@@ -58,8 +58,8 @@ if servers:
     for ip, port, name in servers:
         print(f"    - {name} ({ip}:{port})")
 
-# 2. Request an official Plex 4-character link PIN
-req = urllib.request.Request("https://plex.tv/api/v2/pins?strong=true", data=b"", headers=headers, method="POST")
+# 2. Request an official Plex 4-character link PIN (strong=false -> 4-char plex.tv/link code)
+req = urllib.request.Request("https://plex.tv/api/v2/pins?strong=false", data=b"", headers=headers, method="POST")
 with urllib.request.urlopen(req, timeout=10) as r:
     pin = json.loads(r.read().decode("utf-8"))
 

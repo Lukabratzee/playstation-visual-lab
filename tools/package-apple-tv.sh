@@ -43,6 +43,14 @@ rm -rf "${WORK_DIR}"
 mkdir -p "${APP_BUNDLE}" "${DIST_DIR}"
 
 echo "==> Compiling Swift tvOS Metal host app against AppleTVOS SDK..."
+xcrun --sdk appletvos clang \
+  -O2 \
+  -arch arm64 \
+  -isysroot "${TVOS_SDK}" \
+  -mtvos-version-min="${TVOS_DEPLOYMENT_TARGET}" \
+  -c "${TVOS_DIR}/Sources/objc_tvos_shim.c" \
+  -o "${WORK_DIR}/objc_tvos_shim.o"
+
 xcrun --sdk appletvos swiftc \
   -O \
   -parse-as-library \
@@ -50,7 +58,9 @@ xcrun --sdk appletvos swiftc \
   -sdk "${TVOS_SDK}" \
   -import-objc-header "${TVOS_DIR}/Sources/psvl_tvos.h" \
   "${TVOS_DIR}/Sources/PsvlTvOsApp.swift" \
+  "${WORK_DIR}/objc_tvos_shim.o" \
   "${LIB_A}" \
+  -lobjc \
   -framework UIKit \
   -framework Foundation \
   -framework QuartzCore \

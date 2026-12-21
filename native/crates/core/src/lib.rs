@@ -7,6 +7,7 @@
 
 mod clock;
 pub mod lan_packet;
+pub mod plex;
 mod theme;
 
 pub use clock::{AnimationClock, ClockMode, DEFAULT_SEED};

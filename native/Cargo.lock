@@ -2083,6 +2083,7 @@ version = "1.2.0"
 dependencies = [
  "egui",
  "egui-wgpu",
+ "image",
  "jni-sys 0.3.1",
  "ndk-sys 0.6.0+11769913",
  "pollster",

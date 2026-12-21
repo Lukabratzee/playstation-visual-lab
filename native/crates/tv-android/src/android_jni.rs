@@ -93,7 +93,30 @@ pub unsafe extern "C" fn Java_com_lukabratzee_psvl_PsvlTvActivity_nativeInit(
         return;
     }
     log_android(ANDROID_LOG_INFO, "Initialising PlayStation Visual Lab v1.2.0 native TV engine");
-    *guard = Some(TvRuntime { ctrl: TvController::new(dir), audio: TvAudioRouter::new(true), surface_slot: None });
+    let ctrl = TvController::new(dir);
+    let mut audio = TvAudioRouter::new(true);
+    if !ctrl.plex_token.is_empty() {
+        audio.configure_plex(&ctrl.plex_token, &ctrl.plex_servers);
+        log_android(ANDROID_LOG_INFO, "Started background LAN Plex Now Playing watcher");
+    }
+    *guard = Some(TvRuntime { ctrl, audio, surface_slot: None });
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_com_lukabratzee_psvl_PsvlTvActivity_nativeSetPlexConfig(
+    env: *mut JNIEnv,
+    _thiz: jobject,
+    token: jstring,
+    servers_csv: jstring,
+) {
+    let token = unsafe { jstring_to_rust(env, token) }.unwrap_or_default();
+    let servers = unsafe { jstring_to_rust(env, servers_csv) }.unwrap_or_default();
+    let mut guard = runtime_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(ref mut rt) = *guard {
+        rt.ctrl.set_plex_config(token.clone(), servers.clone());
+        rt.audio.configure_plex(&token, &servers);
+        log_android(ANDROID_LOG_INFO, "Updated LAN Plex hook configuration");
+    }
 }
 
 #[unsafe(no_mangle)]

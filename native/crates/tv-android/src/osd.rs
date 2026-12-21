@@ -111,6 +111,8 @@ pub struct TvController {
     pub input_mode: TvInputMode,
     pub render_scale: TvRenderScale,
     pub settings: SceneSettings,
+    pub plex_token: String,
+    pub plex_servers: String,
     pub clock: AnimationClock,
     pub osd_open: bool,
     pub osd_cursor: usize,
@@ -131,6 +133,8 @@ impl TvController {
             input_mode: saved.input_mode,
             render_scale: saved.render_scale,
             settings: saved.settings,
+            plex_token: saved.plex_token,
+            plex_servers: saved.plex_servers,
             clock: AnimationClock::real_time(fresh_seed()),
             osd_open: false,
             osd_cursor: 0,
@@ -419,8 +423,25 @@ impl TvController {
         self.toast = Some((msg.into(), now));
     }
 
+    pub fn set_plex_config(&mut self, token: String, servers: String) {
+        self.plex_token = token.trim().to_owned();
+        self.plex_servers = servers.trim().to_owned();
+        self.persist();
+        if !self.plex_token.is_empty() {
+            self.show_toast("Plex LAN Hook linked!", Instant::now());
+        }
+    }
+
     fn persist(&self) {
-        config_tv::save_to(self.config_dir.as_deref(), self.scene, self.input_mode, self.render_scale, &self.settings);
+        config_tv::save_to(
+            self.config_dir.as_deref(),
+            self.scene,
+            self.input_mode,
+            self.render_scale,
+            &self.settings,
+            &self.plex_token,
+            &self.plex_servers,
+        );
     }
 
     /// Draw the 10-foot TV Quick Settings OSD, remote toast pill, or launch welcome hint.

@@ -16,6 +16,7 @@ use psvl_core::lan_packet::{
     ART_CHUNK_BYTES, ART_CHUNK_COUNT, ART_TILE_DIM, LAN_MULTICAST_IPV4, LAN_SYNC_PORT, LanArtChunk, LanDatagram,
     decode_datagram, fnv1a_64,
 };
+use psvl_core::plex::{self, PlexServer};
 
 pub const TV_SAMPLE_RATE: u32 = 48_000;
 const PCM_RING_CAPACITY: usize = 16_384;
@@ -378,10 +379,20 @@ impl TvLanReceiver {
     }
 }
 
+/// Background Plex LAN `/status/sessions` config shared with the polling worker thread.
+#[derive(Clone, Default)]
+struct PlexConfigSlot {
+    token: String,
+    servers_csv: String,
+}
+
 /// Unified audio + Now Playing coordinator for the TV runtime.
 pub struct TvAudioRouter {
     pub shared_pcm: SharedPcmBuffer,
     pub tv_media_track: Arc<Mutex<Option<TvNowPlayingTrack>>>,
+    pub plex_track: Arc<Mutex<Option<TvNowPlayingTrack>>>,
+    plex_config: Arc<Mutex<PlexConfigSlot>>,
+    plex_thread_started: bool,
     lan: Option<TvLanReceiver>,
     pcm_analyzer: Analyzer,
     pcm_rate: u32,
@@ -401,6 +412,9 @@ impl TvAudioRouter {
         Self {
             shared_pcm: SharedPcmBuffer::new(),
             tv_media_track: Arc::new(Mutex::new(None)),
+            plex_track: Arc::new(Mutex::new(None)),
+            plex_config: Arc::new(Mutex::new(PlexConfigSlot::default())),
+            plex_thread_started: false,
             lan: if bind_lan_udp { TvLanReceiver::bind(LAN_SYNC_PORT) } else { None },
             pcm_analyzer: Analyzer::new(TV_SAMPLE_RATE),
             pcm_rate: TV_SAMPLE_RATE,
@@ -408,6 +422,30 @@ impl TvAudioRouter {
             demo_pulse: SyntheticSource::new(Signal::Pulse75Bpm, TV_SAMPLE_RATE),
             demo_sweep: SyntheticSource::new(Signal::Sweep, TV_SAMPLE_RATE),
         }
+    }
+
+    /// Configure and start the background LAN Plex `/status/sessions` watcher thread.
+    pub fn configure_plex(&mut self, token: &str, servers_csv: &str) {
+        let token = token.trim().to_owned();
+        let servers_csv = servers_csv.trim().to_owned();
+        {
+            let mut cfg = self.plex_config.lock().unwrap_or_else(|e| e.into_inner());
+            cfg.token = token.clone();
+            cfg.servers_csv = servers_csv;
+        }
+        if token.is_empty() {
+            *self.plex_track.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            return;
+        }
+        if self.plex_thread_started {
+            return;
+        }
+        self.plex_thread_started = true;
+        let cfg_arc = Arc::clone(&self.plex_config);
+        let track_arc = Arc::clone(&self.plex_track);
+        let _ = std::thread::Builder::new().name("psvl-tv-plex".into()).spawn(move || {
+            run_plex_watcher(cfg_arc, track_arc);
+        });
     }
 
     pub fn rebind_lan_if_needed(&mut self) {
@@ -429,56 +467,67 @@ impl TvAudioRouter {
         sensitivity: f32,
     ) -> (SpectrumFrame, Option<TvNowPlayingTrack>, String) {
         let local_tv_track = self.tv_media_track.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let plex_lan_track = self.plex_track.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let merged_track = match (local_tv_track, plex_lan_track) {
+            (Some(local), _) if local.is_playing => Some(local),
+            (_, Some(plex)) if plex.is_playing => Some(plex),
+            (Some(local), _) => Some(local),
+            (None, plex) => plex,
+        };
         let lan_sample = self.lan.as_mut().and_then(|l| l.poll(clock_time));
 
         match mode {
             TvInputMode::LanSync => {
                 if let Some((spec, lan_tr, label)) = lan_sample {
-                    (spec, lan_tr.or(local_tv_track), label)
+                    (spec, lan_tr.or(merged_track), label)
                 } else {
-                    (SpectrumFrame::silent(clock_time), local_tv_track, "LAN Sync (:5053 · waiting for sender)".into())
+                    (SpectrumFrame::silent(clock_time), merged_track, "LAN Sync (:5053 · waiting for sender)".into())
                 }
             }
             TvInputMode::DemoGroove => {
                 let spec = self.sample_demo(clock_time);
-                (spec, local_tv_track, "Demo Synth Beat (75 BPM + Sweep)".into())
+                (spec, merged_track, "Demo Synth Beat (75 BPM + Sweep)".into())
             }
             TvInputMode::UsbOrTvMic => {
                 let (spec, active, dev_label) = self.sample_pcm(clock_time, sensitivity);
                 let status = if active { format!("Mic: {dev_label}") } else { format!("Mic ({dev_label} · quiet)") };
-                (spec, local_tv_track, status)
+                (spec, merged_track, status)
             }
             TvInputMode::TvInternal => {
                 let (spec, active, dev_label) = self.sample_pcm(clock_time, sensitivity);
                 if active {
-                    return (spec, local_tv_track, format!("TV Internal ({dev_label})"));
+                    return (spec, merged_track, format!("TV Internal ({dev_label})"));
                 }
-                if let Some(ref tr) = local_tv_track
+                if let Some(ref tr) = merged_track
                     && tr.is_playing
                 {
                     let groove = synth_groove_spectrum(clock_time, fnv1a_64(tr.track_key.as_bytes()));
-                    let status = format!("TV MediaSession ({} · Beat Sync)", tr.source_app);
-                    return (groove, local_tv_track, status);
+                    let status = format!("{} · Beat Sync", tr.source_app);
+                    return (groove, merged_track, status);
                 }
-                (SpectrumFrame::silent(clock_time), local_tv_track, format!("TV Internal ({dev_label})"))
+                (SpectrumFrame::silent(clock_time), merged_track, format!("TV Internal ({dev_label})"))
             }
             TvInputMode::Auto => {
                 // 1. Live 60 Hz LAN broadcast from Mac Mini / MacBook / Windows PC / Raspberry Pi.
                 if let Some((spec, lan_tr, label)) = lan_sample {
-                    return (spec, lan_tr.or(local_tv_track), label);
+                    return (spec, lan_tr.or(merged_track), label);
                 }
-                // 2. Active USB or TV microphone pickup above ambient room floor.
+                // 2. Active USB or TV microphone pickup above ambient room floor (paired with Plex LAN or TV track!).
                 let (pcm_spec, pcm_fresh, dev_label) = self.sample_pcm(clock_time, sensitivity);
                 if pcm_fresh && pcm_spec.rms >= MIC_NOISE_FLOOR_RMS {
-                    return (pcm_spec, local_tv_track, format!("Auto · {dev_label}"));
+                    let status = match merged_track.as_ref().filter(|t| t.is_playing) {
+                        Some(tr) => format!("{} · {dev_label}", tr.source_app),
+                        None => format!("Auto · {dev_label}"),
+                    };
+                    return (pcm_spec, merged_track, status);
                 }
-                // 3. Active TV MediaSession (e.g. Spotify / Plex on Bravia when DRM blocks raw PCM).
-                if let Some(ref tr) = local_tv_track
+                // 3. Active Network Plex or TV MediaSession (Beat Sync fallback when room is quiet / DRM).
+                if let Some(ref tr) = merged_track
                     && tr.is_playing
                 {
                     let groove = synth_groove_spectrum(clock_time, fnv1a_64(tr.track_key.as_bytes()));
                     let status = format!("Auto · {} (Beat Sync)", tr.source_app);
-                    return (groove, local_tv_track, status);
+                    return (groove, merged_track, status);
                 }
                 // 4. Serene idle state (zero noise floor).
                 let status = if self.lan.is_some() {
@@ -486,7 +535,7 @@ impl TvAudioRouter {
                 } else {
                     format!("Auto ({dev_label})")
                 };
-                (SpectrumFrame::silent(clock_time), local_tv_track, status)
+                (SpectrumFrame::silent(clock_time), merged_track, status)
             }
         }
     }
@@ -517,6 +566,94 @@ impl TvAudioRouter {
         } else {
             self.demo_analyzer.analyse_source(&mut self.demo_sweep, clock_time).clone()
         }
+    }
+}
+
+fn run_plex_watcher(cfg_arc: Arc<Mutex<PlexConfigSlot>>, track_arc: Arc<Mutex<Option<TvNowPlayingTrack>>>) {
+    let mut cached_servers: Vec<PlexServer> = Vec::new();
+    let mut last_discovery: Option<Instant> = None;
+    let mut cached_art: Option<(String, Arc<ArtworkTile>)> = None;
+
+    loop {
+        let cfg = cfg_arc.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if cfg.token.is_empty() {
+            *track_arc.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            std::thread::sleep(Duration::from_secs(3));
+            continue;
+        }
+
+        // Refresh GDM LAN discovery every 60s (and merge any explicitly configured server IPs).
+        if last_discovery.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) || cached_servers.is_empty() {
+            let mut list: Vec<PlexServer> =
+                cfg.servers_csv.split(',').filter_map(PlexServer::parse_host_port).collect();
+            for discovered in plex::discover_lan_servers(Duration::from_millis(900)) {
+                if !list.iter().any(|s| s.host == discovered.host && s.port == discovered.port) {
+                    list.push(discovered);
+                }
+            }
+            cached_servers = list;
+            last_discovery = Some(Instant::now());
+        }
+
+        let mut best: Option<(PlexServer, plex::PlexTrack)> = None;
+        for srv in &cached_servers {
+            if let Some(tr) = plex::fetch_active_track(srv, &cfg.token) {
+                let playing = tr.is_playing;
+                if playing {
+                    best = Some((srv.clone(), tr));
+                    break;
+                }
+                if best.is_none() {
+                    best = Some((srv.clone(), tr));
+                }
+            }
+        }
+
+        let resolved = best.map(|(srv, tr)| {
+            let art_key = tr.thumb_path.as_deref().map(|p| format!("{}|{}", srv.addr_string(), p));
+            let artwork = match art_key {
+                Some(ref key) => {
+                    if let Some((ref ck, ref img)) = cached_art
+                        && ck == key
+                    {
+                        Some(Arc::clone(img))
+                    } else if let Some(ref thumb) = tr.thumb_path
+                        && let Some(bytes) = plex::fetch_artwork_bytes(&srv, &cfg.token, thumb)
+                        && let Ok(dyn_img) = image::load_from_memory(&bytes)
+                    {
+                        let rgba_img = dyn_img.into_rgba8();
+                        let (w, h) = rgba_img.dimensions();
+                        let tile = Arc::new(ArtworkTile { width: w, height: h, rgba: rgba_img.into_raw() });
+                        cached_art = Some((key.clone(), Arc::clone(&tile)));
+                        Some(tile)
+                    } else {
+                        None
+                    }
+                }
+                None => None,
+            };
+
+            let track_key =
+                format!("plex|{}|{}|{}|{}|{}", tr.server_name, tr.title, tr.artist, tr.album, artwork.is_some());
+            TvNowPlayingTrack {
+                source_app: tr.player_name,
+                title: tr.title,
+                artist: tr.artist,
+                album: tr.album,
+                track_number: tr.track_number,
+                track_count: None,
+                codec: tr.codec.or_else(|| Some("PLEX".into())),
+                duration_secs: tr.duration_ms.map(|ms| ms as f64 / 1000.0),
+                position_secs: tr.position_ms.map(|ms| ms as f64 / 1000.0),
+                sampled_at: Instant::now(),
+                is_playing: tr.is_playing,
+                track_key,
+                artwork,
+            }
+        });
+
+        *track_arc.lock().unwrap_or_else(|e| e.into_inner()) = resolved;
+        std::thread::sleep(Duration::from_secs(2));
     }
 }
 

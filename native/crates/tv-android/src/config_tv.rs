@@ -85,6 +85,8 @@ pub struct TvSavedConfig {
     pub input_mode: TvInputMode,
     pub render_scale: TvRenderScale,
     pub settings: SceneSettings,
+    pub plex_token: String,
+    pub plex_servers: String,
 }
 
 impl Default for TvSavedConfig {
@@ -94,6 +96,8 @@ impl Default for TvSavedConfig {
             input_mode: TvInputMode::Auto,
             render_scale: TvRenderScale::Turbo540p,
             settings: SceneSettings { fidelity_mode: FidelityMode::Enhanced, ..SceneSettings::default() },
+            plex_token: String::new(),
+            plex_servers: String::new(),
         }
     }
 }
@@ -169,6 +173,8 @@ pub fn load_from(dir: Option<&Path>) -> TvSavedConfig {
                 }
             }
             "overlay_only_when_playing" => cfg.settings.overlay_only_when_playing = v == "true",
+            "plex_token" => cfg.plex_token = v.to_owned(),
+            "plex_servers" => cfg.plex_servers = v.to_owned(),
             _ => {}
         }
     }
@@ -181,6 +187,8 @@ pub fn save_to(
     input_mode: TvInputMode,
     render_scale: TvRenderScale,
     settings: &SceneSettings,
+    plex_token: &str,
+    plex_servers: &str,
 ) {
     let Some(dir) = dir else { return };
     let _ = std::fs::create_dir_all(dir);
@@ -189,7 +197,7 @@ pub fn save_to(
         FidelityMode::Enhanced => "enhanced",
     };
     let body = format!(
-        "scene={}\ninput_mode={}\nrender_scale={}\ntheme={:?}\nmode={}\nsensitivity={:.3}\nreactivity={:.3}\nintensity={:.3}\nretro_pixel_mode={}\npsp_lcd_ghosting={:.3}\ngaia_camera={}\ngaia_high_res={}\noverlay_style={}\noverlay_only_when_playing={}\n",
+        "scene={}\ninput_mode={}\nrender_scale={}\ntheme={:?}\nmode={}\nsensitivity={:.3}\nreactivity={:.3}\nintensity={:.3}\nretro_pixel_mode={}\npsp_lcd_ghosting={:.3}\ngaia_camera={}\ngaia_high_res={}\noverlay_style={}\noverlay_only_when_playing={}\nplex_token={}\nplex_servers={}\n",
         scene.info().id,
         input_mode.slug(),
         render_scale.slug(),
@@ -204,6 +212,8 @@ pub fn save_to(
         settings.gaia_high_res,
         settings.overlay_style.slug(),
         settings.overlay_only_when_playing,
+        plex_token.trim(),
+        plex_servers.trim(),
     );
     let _ = std::fs::write(config_file_in(dir), body);
 }

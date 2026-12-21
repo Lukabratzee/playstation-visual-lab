@@ -82,6 +82,7 @@ public final class PsvlTvActivity extends Activity
 
     // Native Rust JNI entrypoints (crates/tv-android/src/android_jni.rs)
     private native void nativeInit(String filesDir);
+    private native void nativeSetPlexConfig(String token, String serversCsv);
     private native void nativeOnSurfaceCreated(Surface surface);
     private native void nativeOnSurfaceChanged(int width, int height);
     private native void nativeOnSurfaceDestroyed();
@@ -109,6 +110,7 @@ public final class PsvlTvActivity extends Activity
         applyImmersiveFullscreen();
 
         nativeInit(getFilesDir().getAbsolutePath());
+        applyPlexIntentExtras(getIntent());
 
         WifiManager wifi = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
         if (wifi != null) {
@@ -122,6 +124,24 @@ public final class PsvlTvActivity extends Activity
         mSurfaceView.getHolder().addCallback(this);
         setContentView(mSurfaceView);
         mSurfaceView.requestFocus();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        applyPlexIntentExtras(intent);
+    }
+
+    private void applyPlexIntentExtras(Intent intent) {
+        if (intent == null) {
+            return;
+        }
+        String token = intent.getStringExtra("plex_token");
+        String servers = intent.getStringExtra("plex_servers");
+        if (token != null) {
+            nativeSetPlexConfig(token, (servers != null) ? servers : "");
+        }
     }
 
     @Override

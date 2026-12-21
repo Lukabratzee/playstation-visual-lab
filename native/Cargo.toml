@@ -5,10 +5,10 @@
 # Rust's own `core`.
 [workspace]
 resolver = "3" # MSRV-aware: picks dependency versions that build on `rust-version`.
-members = ["crates/core", "crates/audio-core", "crates/scenes", "crates/app"]
+members = ["crates/core", "crates/audio-core", "crates/scenes", "crates/app", "crates/tv-android"]
 
 [workspace.package]
-version = "1.1.1"
+version = "1.2.0"
 edition = "2024"
 # Oldest toolchain we build on. The developer Mac currently has stable 1.91.1;
 # see docs/STATUS.md for the exact toolchain used for each recorded run.

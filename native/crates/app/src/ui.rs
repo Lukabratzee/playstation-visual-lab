@@ -13,6 +13,7 @@ pub struct Controls {
     pub scene: SceneId,
     pub settings: SceneSettings,
     pub source: SourceChoice,
+    pub lan_broadcast: bool,
     pub show_panel: bool,
     pub restart: bool,
     pub toggle_pause: bool,
@@ -37,9 +38,10 @@ pub struct Diagnostics<'a> {
     pub device_recoveries: u32,
 }
 
-const SOURCES: [SourceChoice; 7] = [
+const SOURCES: [SourceChoice; 8] = [
     SourceChoice::LiveSystem,
     SourceChoice::LiveInput,
+    SourceChoice::LanSync,
     SourceChoice::Off,
     SourceChoice::Synthetic(Signal::Silence),
     SourceChoice::Synthetic(Signal::Tone { hz: 440.0 }),
@@ -51,6 +53,7 @@ pub(crate) fn source_label(source: SourceChoice) -> &'static str {
     match source {
         SourceChoice::LiveSystem => "Live: System Audio (Music / Desktop)",
         SourceChoice::LiveInput => "Live: Microphone / Line-in",
+        SourceChoice::LanSync => "Live: Network / TV LAN Sync (UDP :5053)",
         SourceChoice::Off => "Off (audio disabled)",
         SourceChoice::Synthetic(Signal::Silence) => "Test: Silence",
         SourceChoice::Synthetic(Signal::Tone { .. }) => "Test: 440 Hz tone",
@@ -71,7 +74,7 @@ pub fn draw(ctx: &egui::Context, controls: &mut Controls, diag: &Diagnostics<'_>
     egui::SidePanel::left("controls").resizable(false).exact_width(330.0).frame(frame).show(ctx, |ui| {
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.heading("PlayStation Visual Lab");
-            ui.label(RichText::new("v1.1.1 \u{b7} PS3 & PSP Audio Visualiser").weak());
+            ui.label(RichText::new("v1.2 \u{b7} PS3 & PSP Audio Visualiser").weak());
             ui.separator();
 
             scene_picker(ui, controls, diag);
@@ -299,6 +302,11 @@ fn audio(ui: &mut egui::Ui, controls: &mut Controls, diag: &Diagnostics<'_>) {
     }
     if controls.source != SourceChoice::Off && spectrum.silent {
         ui.label(RichText::new("waiting for audio signal...").small().color(AMBER));
+    }
+    if controls.source != SourceChoice::LanSync {
+        ui.checkbox(&mut controls.lan_broadcast, "Broadcast to Living Room TV (LAN :5053)").on_hover_text(
+            "Stream 60 Hz analysed spectrum & Now Playing metadata over Wi-Fi/Ethernet to Sony Bravia / Apple TV",
+        );
     }
 }
 

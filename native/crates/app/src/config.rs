@@ -11,6 +11,7 @@ use psvl_scenes::SceneId;
 pub struct SavedConfig {
     pub scene: SceneId,
     pub settings: SceneSettings,
+    pub lan_broadcast: bool,
 }
 
 impl Default for SavedConfig {
@@ -18,6 +19,7 @@ impl Default for SavedConfig {
         Self {
             scene: SceneId::Ps3XmbWaves,
             settings: SceneSettings { fidelity_mode: FidelityMode::Enhanced, ..SceneSettings::default() },
+            lan_broadcast: false,
         }
     }
 }
@@ -96,13 +98,16 @@ pub fn load() -> SavedConfig {
             "overlay_only_when_playing" => {
                 cfg.settings.overlay_only_when_playing = v == "true";
             }
+            "lan_broadcast" => {
+                cfg.lan_broadcast = v == "true";
+            }
             _ => {}
         }
     }
     cfg
 }
 
-pub fn save(scene: SceneId, settings: &SceneSettings) {
+pub fn save(scene: SceneId, settings: &SceneSettings, lan_broadcast: bool) {
     let Some(path) = config_path() else { return };
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
@@ -112,7 +117,7 @@ pub fn save(scene: SceneId, settings: &SceneSettings) {
         FidelityMode::Enhanced => "enhanced",
     };
     let body = format!(
-        "scene={}\ntheme={:?}\nmode={}\nsensitivity={:.3}\nreactivity={:.3}\nintensity={:.3}\nretro_pixel_mode={}\npsp_lcd_ghosting={:.3}\ngaia_camera={}\ngaia_high_res={}\noverlay_style={}\noverlay_only_when_playing={}\n",
+        "scene={}\ntheme={:?}\nmode={}\nsensitivity={:.3}\nreactivity={:.3}\nintensity={:.3}\nretro_pixel_mode={}\npsp_lcd_ghosting={:.3}\ngaia_camera={}\ngaia_high_res={}\noverlay_style={}\noverlay_only_when_playing={}\nlan_broadcast={}\n",
         scene.info().id,
         settings.theme,
         mode,
@@ -125,6 +130,7 @@ pub fn save(scene: SceneId, settings: &SceneSettings) {
         settings.gaia_high_res,
         settings.overlay_style.slug(),
         settings.overlay_only_when_playing,
+        lan_broadcast,
     );
     let _ = std::fs::write(&path, body);
 }

@@ -4,7 +4,7 @@ $ErrorActionPreference = "Stop"
 $RootDir = Split-Path -Parent $PSScriptRoot
 $NativeDir = Join-Path $RootDir "native"
 $DistDir = Join-Path $RootDir "dist"
-$Version = "1.1.1"
+$Version = "1.2.0"
 
 Write-Host "==> Building optimized Windows x64 release binary (psvl v$Version)..."
 Push-Location $NativeDir

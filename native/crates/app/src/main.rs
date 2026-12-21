@@ -7,6 +7,7 @@ mod audio_live;
 mod cli;
 mod config;
 mod gpu;
+mod lan_sync;
 mod media_tags;
 mod now_playing;
 mod overlay;
@@ -31,6 +32,7 @@ use winit::window::{Fullscreen, Window, WindowId};
 use crate::audio_live::{LiveAudioSource, LiveKind};
 use crate::cli::{Cli, SourceChoice};
 use crate::gpu::Gpu;
+use crate::lan_sync::{LanBroadcaster, LanReceiver};
 use crate::now_playing::NowPlayingMonitor;
 use crate::overlay::{OverlayParams, OverlayRenderer};
 use crate::ui::{Controls, Diagnostics};
@@ -85,6 +87,8 @@ struct State {
     clock: AnimationClock,
     analyzer: Analyzer,
     source: Option<Box<dyn AudioSource>>,
+    lan_receiver: Option<LanReceiver>,
+    lan_broadcaster: Option<LanBroadcaster>,
     active_source: SourceChoice,
     source_started: Instant,
     source_error: Option<String>,
@@ -167,8 +171,11 @@ impl State {
             s.update(&gpu.queue, &warm_inputs);
         }
 
-        let (source, source_error) = open_source(cli.source);
+        let (source, lan_receiver, source_error) = open_source_or_lan(cli.source);
         let sample_rate = source.as_ref().map_or(DEFAULT_SAMPLE_RATE, |s| s.sample_rate());
+        let lan_broadcast = cli.lan_broadcast || saved.lan_broadcast;
+        let lan_broadcaster =
+            if lan_broadcast && cli.source != SourceChoice::LanSync { LanBroadcaster::bind(None).ok() } else { None };
         let now = Instant::now();
 
         Ok(Self {
@@ -183,6 +190,8 @@ impl State {
             clock,
             analyzer: Analyzer::new(sample_rate),
             source,
+            lan_receiver,
+            lan_broadcaster,
             active_source: cli.source,
             source_started: now,
             source_error,
@@ -190,6 +199,7 @@ impl State {
                 scene: scene_id,
                 settings,
                 source: cli.source,
+                lan_broadcast,
                 show_panel: !cli.fullscreen,
                 restart: false,
                 toggle_pause: false,
@@ -303,11 +313,22 @@ impl State {
         if self.controls.source != self.active_source {
             self.active_source = self.controls.source;
             self.source_started = Instant::now();
-            let (source, err) = open_source(self.active_source);
+            let (source, lan_recv, err) = open_source_or_lan(self.active_source);
             let rate = source.as_ref().map_or(DEFAULT_SAMPLE_RATE, |s| s.sample_rate());
             self.source = source;
+            self.lan_receiver = lan_recv;
             self.source_error = err;
             self.analyzer = Analyzer::new(rate);
+            if self.active_source == SourceChoice::LanSync {
+                self.lan_broadcaster = None;
+            }
+        }
+
+        let want_bcast = self.controls.lan_broadcast && self.active_source != SourceChoice::LanSync;
+        if want_bcast && self.lan_broadcaster.is_none() {
+            self.lan_broadcaster = LanBroadcaster::bind(None).ok();
+        } else if !want_bcast && self.lan_broadcaster.is_some() {
+            self.lan_broadcaster = None;
         }
 
         if std::mem::take(&mut self.controls.toggle_pause) {
@@ -410,13 +431,22 @@ impl State {
         }
 
         let time = self.clock.time();
-        let spectrum = match self.source.as_mut() {
-            Some(source) => self.analyzer.analyse_source(source.as_mut(), time).clone(),
-            None => SpectrumFrame::silent(time),
+        let local_track = self.now_playing.current();
+        let (spectrum, current_track, source_name_owned) = if let Some(ref mut lan) = self.lan_receiver {
+            let (spec, tr, label) = lan.poll(time);
+            (spec.clone(), tr.cloned().or(local_track), label.to_owned())
+        } else {
+            let spec = match self.source.as_mut() {
+                Some(source) => self.analyzer.analyse_source(source.as_mut(), time).clone(),
+                None => SpectrumFrame::silent(time),
+            };
+            let label = self.source.as_ref().map_or("none", |s| s.name()).to_owned();
+            (spec, local_track, label)
         };
-
-        let source_name = self.source.as_ref().map_or("none", |s| s.name());
-        let current_track = self.now_playing.current();
+        if let Some(ref mut bcast) = self.lan_broadcaster {
+            bcast.send_frame(&spectrum, current_track.as_ref());
+        }
+        let source_name = source_name_owned.as_str();
         let raw_input = self.egui.state.take_egui_input(&self.window);
         let diag = Diagnostics {
             scene: self.scene_id.info(),
@@ -574,9 +604,20 @@ fn fresh_time_seed() -> u64 {
     nanos ^ (nanos >> 29).wrapping_mul(0x9E37_79B9_7F4A_7C15)
 }
 
+fn open_source_or_lan(choice: SourceChoice) -> (Option<Box<dyn AudioSource>>, Option<LanReceiver>, Option<String>) {
+    if choice == SourceChoice::LanSync {
+        return match LanReceiver::bind(psvl_core::lan_packet::LAN_SYNC_PORT) {
+            Ok(rx) => (None, Some(rx), None),
+            Err(err) => (None, None, Some(err)),
+        };
+    }
+    let (src, err) = open_source(choice);
+    (src, None, err)
+}
+
 fn open_source(choice: SourceChoice) -> (Option<Box<dyn AudioSource>>, Option<String>) {
     match choice {
-        SourceChoice::Off => (None, None),
+        SourceChoice::Off | SourceChoice::LanSync => (None, None),
         SourceChoice::Synthetic(sig) => (Some(Box::new(SyntheticSource::new(sig, DEFAULT_SAMPLE_RATE))), None),
         SourceChoice::LiveSystem => match LiveAudioSource::start(LiveKind::SystemAudio) {
             Ok(src) => (Some(Box::new(src)), None),
@@ -652,7 +693,7 @@ impl ApplicationHandler for App {
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         if let Some(state) = &self.state {
-            config::save(state.scene_id, &state.controls.settings);
+            config::save(state.scene_id, &state.controls.settings, state.controls.lan_broadcast);
             state.print_summary();
         }
     }
@@ -682,6 +723,55 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+
+    // Headless always-on LAN TV Relay daemon mode (`psvl --lan-relay`):
+    // Ideal for an always-on Mac Mini, Windows server, or Raspberry Pi — captures local
+    // system audio / microphone + Now Playing metadata & cover art and broadcasts 60 Hz
+    // `PSVL` UDP packets on port 5053 to any Sony Bravia or Apple TV on the network.
+    if cli.lan_relay {
+        let mut bcast = match LanBroadcaster::bind(None) {
+            Ok(b) => b,
+            Err(e) => {
+                eprintln!("psvl: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        let monitor = NowPlayingMonitor::spawn();
+        let choice = if cli.source == SourceChoice::LanSync { SourceChoice::LiveSystem } else { cli.source };
+        let (mut src, src_err) = open_source(choice);
+        if let Some(err) = src_err {
+            eprintln!("psvl: audio warning: {err}");
+        } else if let Some(s) = src.as_ref() {
+            eprintln!(
+                "psvl: LAN TV relay active on UDP :{} (source: {})",
+                psvl_core::lan_packet::LAN_SYNC_PORT,
+                s.name()
+            );
+        }
+        let rate = src.as_ref().map_or(DEFAULT_SAMPLE_RATE, |s| s.sample_rate());
+        let mut analyzer = Analyzer::new(rate);
+        let started = Instant::now();
+        let tick = Duration::from_micros(16_667);
+        let mut count = 0u64;
+        loop {
+            let t0 = Instant::now();
+            let elapsed = started.elapsed().as_secs_f64();
+            let spec = match src.as_mut() {
+                Some(s) => analyzer.analyse_source(s.as_mut(), elapsed).clone(),
+                None => SpectrumFrame::silent(elapsed),
+            };
+            let track = monitor.current();
+            bcast.send_frame(&spec, track.as_ref());
+            count += 1;
+            if cli.frames.is_some_and(|limit| count >= limit) {
+                break;
+            }
+            if let Some(rem) = tick.checked_sub(t0.elapsed()) {
+                std::thread::sleep(rem);
+            }
+        }
+        return ExitCode::SUCCESS;
+    }
 
     // Diagnostic probe mode: verify live OS audio capture + Now Playing metadata detection.
     if cli.debug_now_playing {

@@ -21,8 +21,10 @@ OPTIONS:
   --gaia-style <classic|4k>                  Gaia look (classic = PS3 RSX grading, 4k = true-colour 4K)
   --psp-ghosting <0.0..1.0>                  PSP LCD ghosting & trail strength (default: 0.65, 0 = off)
   --overlay <auto|ps3|psp|off>               Now Playing music overlay (default: auto)
-  --source <live|mic|off|silence|tone|pulse|sweep>
+  --source <live|mic|lan|off|silence|tone|pulse|sweep>
                                              Audio source to analyse (default: live)
+  --lan-broadcast                            Broadcast live 60 Hz spectrum & Now Playing to TVs on LAN (UDP :5053)
+  --lan-relay                                Run headlessly as an always-on LAN audio & Now Playing TV relay daemon
   --mode <authentic|enhanced>                Fidelity profile (default: enhanced)
   --fullscreen                               Start in borderless fullscreen with panel hidden
   --fixed-step                               Deterministic 60 Hz animation clock instead of real time
@@ -50,6 +52,7 @@ pub enum SourceChoice {
     Off,
     LiveSystem,
     LiveInput,
+    LanSync,
     Synthetic(Signal),
 }
 
@@ -71,6 +74,8 @@ pub struct Cli {
     pub snapshot: Option<PathBuf>,
     pub lose_device_at: Option<u64>,
     pub debug_now_playing: bool,
+    pub lan_broadcast: bool,
+    pub lan_relay: bool,
 }
 
 impl Default for Cli {
@@ -92,6 +97,8 @@ impl Default for Cli {
             snapshot: None,
             lose_device_at: None,
             debug_now_playing: false,
+            lan_broadcast: false,
+            lan_relay: false,
         }
     }
 }
@@ -151,6 +158,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Option<Cli>, Str
                 cli.source = match value("--source")?.as_str() {
                     "live" => SourceChoice::LiveSystem,
                     "mic" => SourceChoice::LiveInput,
+                    "lan" | "tv" => SourceChoice::LanSync,
                     "off" => SourceChoice::Off,
                     "silence" => SourceChoice::Synthetic(Signal::Silence),
                     "tone" => SourceChoice::Synthetic(Signal::Tone { hz: 440.0 }),
@@ -176,6 +184,8 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Option<Cli>, Str
                 cli.lose_device_at = Some(number("--debug-lose-device-at", &value("--debug-lose-device-at")?)?)
             }
             "--debug-now-playing" => cli.debug_now_playing = true,
+            "--lan-broadcast" => cli.lan_broadcast = true,
+            "--lan-relay" => cli.lan_relay = true,
             other => return Err(format!("unknown option `{other}`")),
         }
     }

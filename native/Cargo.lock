@@ -2038,7 +2038,7 @@ checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
 
 [[package]]
 name = "psvl-app"
-version = "1.1.1"
+version = "1.2.0"
 dependencies = [
  "cpal",
  "egui",
@@ -2056,24 +2056,40 @@ dependencies = [
 
 [[package]]
 name = "psvl-audio-core"
-version = "1.1.1"
+version = "1.2.0"
 dependencies = [
  "psvl-core",
 ]
 
 [[package]]
 name = "psvl-core"
-version = "1.1.1"
+version = "1.2.0"
 
 [[package]]
 name = "psvl-scenes"
-version = "1.1.1"
+version = "1.2.0"
 dependencies = [
  "bytemuck",
  "image",
  "naga",
  "pollster",
  "psvl-core",
+ "wgpu",
+]
+
+[[package]]
+name = "psvl-tv-android"
+version = "1.2.0"
+dependencies = [
+ "egui",
+ "egui-wgpu",
+ "jni-sys 0.3.1",
+ "ndk-sys 0.6.0+11769913",
+ "pollster",
+ "psvl-audio-core",
+ "psvl-core",
+ "psvl-scenes",
+ "raw-window-handle",
  "wgpu",
 ]
 

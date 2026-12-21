@@ -6,6 +6,7 @@
 //! (clock, settings, analysed audio) is defined here as plain data.
 
 mod clock;
+pub mod lan_packet;
 mod theme;
 
 pub use clock::{AnimationClock, ClockMode, DEFAULT_SEED};

@@ -1,25 +1,26 @@
 # PlayStation Visual Lab
 
-**A standalone, zero-setup PlayStation 3 (XMB) & PlayStation Portable (6.61 Visual Player) real-time music visualiser for macOS and Windows.**
+**A standalone, zero-setup PlayStation 3 (XMB) & PlayStation Portable (6.61 Visual Player) real-time music visualiser for macOS, Windows, and Android TV / Sony Bravia.**
 
-Built natively in **Rust + `wgpu` (Metal / Vulkan / DX12) + WGSL + `egui` + `cpal`**, PlayStation Visual Lab recreates all **3 PS3 XMB** and **7 PSP 6.61** music visualisers at 60+ FPS — complete with console theme colours, real-time month & time-of-day lighting, authentic **PSP-1000/2000 LCD ghosting**, and live **PS3 XMB** & **PSP 6.61 "Now Playing" overlays** that connect automatically to your music player with **zero API keys, zero plugins, and zero virtual audio drivers**.
+Built natively in **Rust + `wgpu` (Metal / Vulkan / DX12 / OpenGL ES) + WGSL + `egui`**, PlayStation Visual Lab recreates all **3 PS3 XMB** and **7 PSP 6.61** music visualisers at 60+ FPS — complete with console theme colours, real-time month & time-of-day lighting, authentic **PSP-1000/2000 LCD ghosting**, **60 Hz Living-Room TV LAN Sync**, and live **PS3 XMB** & **PSP 6.61 "Now Playing" overlays** that connect automatically to your music player with **zero API keys, zero plugins, and zero virtual audio drivers**.
 
-[![Latest Release: v1.1.1](https://img.shields.io/badge/release-v1.1.1-0066cc?style=for-the-badge)](https://github.com/Lukabratzee/playstation-visual-lab/releases/tag/v1.1.1)
-[![Platform: macOS & Windows](https://img.shields.io/badge/platform-macOS%2014.2%2B%20%7C%20Windows%2010%2F11-222222?style=for-the-badge)](https://github.com/Lukabratzee/playstation-visual-lab/releases/latest)
+[![Latest Release: v1.2.0](https://img.shields.io/badge/release-v1.2.0-0066cc?style=for-the-badge)](https://github.com/Lukabratzee/playstation-visual-lab/releases/tag/v1.2.0)
+[![Platform: macOS, Windows & Android TV](https://img.shields.io/badge/platform-macOS%2014.2%2B%20%7C%20Windows%2010%2F11%20%7C%20Android%20TV-222222?style=for-the-badge)](https://github.com/Lukabratzee/playstation-visual-lab/releases/latest)
 [![Engine: Rust + wgpu](https://img.shields.io/badge/engine-Rust%20%2B%20wgpu-dea584?style=for-the-badge)](#building-from-source)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-2ea44f?style=for-the-badge)](#clean-room-provenance--licence)
 
 ---
 
-## Download Latest Release (`v1.1.1`)
+## Download Latest Release (`v1.2.0`)
 
-Grab the ready-to-run standalone build for your OS from the **[v1.1.1 Releases Page](https://github.com/Lukabratzee/playstation-visual-lab/releases/tag/v1.1.1)**:
+Grab the ready-to-run standalone build for your OS or living-room TV from the **[v1.2.0 Releases Page](https://github.com/Lukabratzee/playstation-visual-lab/releases/tag/v1.2.0)**:
 
 | Platform | Download | Setup & Notes |
 |---|---|---|
-| **macOS** *(Apple Silicon, macOS 14.2+)* | **[`PlayStation-Visual-Lab-v1.1.1-macOS-arm64.dmg`](https://github.com/Lukabratzee/playstation-visual-lab/releases/download/v1.1.1/PlayStation-Visual-Lab-v1.1.1-macOS-arm64.dmg)** | Open the `.dmg` and drag **PlayStation Visual Lab** to `Applications`. Uses macOS Core Audio Process Tap directly — **no BlackHole or virtual loopback cable required**. |
-| **Windows 10 / 11** *(64-bit, Portable `.exe`)* | **[`PlayStation-Visual-Lab-v1.1.1-Windows-x64.exe`](https://github.com/Lukabratzee/playstation-visual-lab/releases/download/v1.1.1/PlayStation-Visual-Lab-v1.1.1-Windows-x64.exe)** | **100% single-file standalone app** (no installer needed — all shaders and 4K Earth textures are embedded). Just double-click and play music. |
-| **Windows 10 / 11** *(64-bit, `.zip`)* | **[`PlayStation-Visual-Lab-v1.1.1-Windows-x64.zip`](https://github.com/Lukabratzee/playstation-visual-lab/releases/download/v1.1.1/PlayStation-Visual-Lab-v1.1.1-Windows-x64.zip)** | Zipped copy of `PlayStation Visual Lab.exe` for easier archiving/sharing. |
+| **macOS** *(Apple Silicon, macOS 14.2+)* | **[`PlayStation-Visual-Lab-v1.2.0-macOS-arm64.dmg`](https://github.com/Lukabratzee/playstation-visual-lab/releases/download/v1.2.0/PlayStation-Visual-Lab-v1.2.0-macOS-arm64.dmg)** | Open the `.dmg` and drag **PlayStation Visual Lab** to `Applications`. Uses macOS Core Audio Process Tap directly — **no BlackHole or virtual loopback cable required**. |
+| **Windows 10 / 11** *(64-bit, Portable `.exe`)* | **[`PlayStation-Visual-Lab-v1.2.0-Windows-x64.exe`](https://github.com/Lukabratzee/playstation-visual-lab/releases/download/v1.2.0/PlayStation-Visual-Lab-v1.2.0-Windows-x64.exe)** | **100% single-file standalone app** (no installer needed — all shaders and 4K Earth textures are embedded). Just double-click and play music. |
+| **Windows 10 / 11** *(64-bit, `.zip`)* | **[`PlayStation-Visual-Lab-v1.2.0-Windows-x64.zip`](https://github.com/Lukabratzee/playstation-visual-lab/releases/download/v1.2.0/PlayStation-Visual-Lab-v1.2.0-Windows-x64.zip)** | Zipped copy of `PlayStation Visual Lab.exe` for easier archiving/sharing. |
+| **Android TV / Google TV** *(Sony Bravia, Shield, Fire TV — Universal `arm64-v8a` + `armeabi-v7a`)* | **[`PlayStation-Visual-Lab-v1.2.0-AndroidTV.apk`](https://github.com/Lukabratzee/playstation-visual-lab/releases/download/v1.2.0/PlayStation-Visual-Lab-v1.2.0-AndroidTV.apk)** | **Permanent living-room TV app (never expires!)**. Includes native 64-bit & 32-bit Rust `wgpu` engines, 10-foot Sony Bravia D-Pad OSD, 60 Hz LAN Sync (`UDP :5053`), TV `MediaSession` HUD, and optional USB/TV microphone support without disturbing HDMI eARC / surround-sound output. |
 
 > **macOS First-Launch Gatekeeper Tip:** Because the `.app` is ad-hoc signed without an Apple Developer subscription, if macOS says the app cannot be verified on first open, **Right-Click (or Control-Click) `PlayStation Visual Lab.app` → Open** once (or click *Open Anyway* under *System Settings → Privacy & Security*).
 
@@ -37,9 +38,43 @@ Grab the ready-to-run standalone build for your OS from the **[v1.1.1 Releases P
 
 ---
 
-## What It Connects To (Zero API Keys · Zero Plugins · Zero Virtual Cables)
+## Living-Room TV Edition (Sony Bravia / Android TV / Google TV)
 
-Just open **PlayStation Visual Lab** and play music in your favourite desktop or web player. It automatically taps your system audio output **and** detects active track metadata & album artwork in real time.
+PlayStation Visual Lab `v1.2.0` ships a native Leanback Android TV app (`com.lukabratzee.psvl`) designed specifically for **Sony Bravia 4K OLED/LED TVs** and external **surround-sound systems (HDMI eARC / ARC / Optical)**:
+
+- **Zero Surround-Sound Interference:** Never requests Android audio focus or re-routes audio output — background music on your TV and HDMI eARC output to your Sony surround sound system continue playing uninterrupted when you open the visualiser.
+- **Permanent Install (No 7-Day Expiry):** Sideloads once over Wi-Fi ADB and lives permanently on your TV launcher, pairing cleanly with open-source Android TV de-bloat setups such as **[`Gathin23/cleanyourtv`](https://github.com/Gathin23/cleanyourtv)** + **Projectivy Launcher** as well as the stock Google TV Apps row.
+- **Four Built-In Living-Room Audio & Now Playing Modes** *(switchable via the **`Red`** remote button or **`OK` → Audio Input**)*:
+  1. **`Auto (LAN + TV + Mic)`** *(default)* — Automatically locks onto any 60 Hz LAN broadcast on your Wi-Fi/Ethernet (`UDP :5053`), falls back to a rear-port USB mini-microphone / TV mic listening to your room speakers, or syncs to active TV `MediaSession` playback (Spotify, Plex, VLC, Kodi, Tidal) with live Album Cover Art.
+  2. **`LAN Sync (UDP :5053)`** — Tick **"Broadcast to Living Room TV (LAN :5053)"** in the macOS or Windows app (or run `psvl --lan-relay` headlessly on an always-on Mac Mini, PC, or Raspberry Pi). Transmits only analysed 60 Hz FFT bands, 64-sample waveform, Now Playing metadata, and `64×64` cover art (`<15 KB/s`, zero raw audio sent over Wi-Fi).
+  3. **`USB / TV Microphone`** — Plug any tiny flush USB microphone into a spare USB port on the back of your Sony Bravia to pick up room sound from your surround speakers (Apple TV Plex, vinyl, Bluetooth/HomePod, or TV apps) without changing your TV's HDMI speaker output.
+  4. **`TV Internal Audio`** — Uses Android 10+ `AudioPlaybackCapture` for apps that permit PCM capture (VLC, Kodi, local media) with automatic `MediaSession` rhythmic beat sync when DRM streaming apps block raw PCM.
+
+### One-Command Wi-Fi ADB Sideload to Sony Bravia
+1. On your Sony Bravia: open **Settings → System → About**, press **OK** on **Android TV OS build** 7 times to unlock **Developer options**, and enable **USB / Network debugging**.
+2. From your Mac or PC on the same LAN, run:
+   ```sh
+   ./tools/install-sony-bravia.sh <SONY_BRAVIA_IP>
+   ```
+   *(Or manually: `adb connect <IP>:5555 && adb install -r PlayStation-Visual-Lab-v1.2.0-AndroidTV.apk`.)*
+
+### Sony Bravia TV Remote Controls
+
+| Remote Button | Action |
+|---|---|
+| **`◀` / `▶` (D-Pad Left / Right)** | Previous / Next visualiser *(or adjust value when Quick Settings OSD is open)* |
+| **`▲` / `▼` (D-Pad Up / Down)** | Next / Previous console Theme Colour *(or select row when Quick Settings OSD is open)* |
+| **`OK` / `Enter` / `Menu`** | Open / Toggle the 10-foot **TV Quick Settings OSD** *(auto-hides after 8 s)* |
+| **`Back`** | Close Quick Settings OSD if open; exit cleanly to Bravia Home screen if closed |
+| **`Red` · `Green` · `Yellow` · `Blue`** | **Red:** Cycle Audio Input · **Green:** Toggle PSP LCD Ghosting · **Yellow / `Info`:** Cycle Now Playing HUD · **Blue / `CH±`:** Cycle Gaia Orbital Camera |
+| **`Play / Pause` · `1`–`9`, `0`** | Pause / Resume animation · Jump directly to visualisers 1–10 |
+| **`Volume + / − / Mute`** | Passed straight through to your Sony Bravia / surround-sound system |
+
+---
+
+## What Desktop Connects To (Zero API Keys · Zero Plugins · Zero Virtual Cables)
+
+Just open **PlayStation Visual Lab** on macOS or Windows and play music in your favourite desktop or web player. It automatically taps your system audio output **and** detects active track metadata & album artwork in real time — and can simultaneously **broadcast 60 Hz visuals + Now Playing cover art to your living-room TV** over UDP `:5053`.
 
 ### Supported Music Players & Streaming Apps
 
@@ -57,11 +92,13 @@ Just open **PlayStation Visual Lab** and play music in your favourite desktop or
 | **YouTube Music / Spotify Web / Apple Music Web / SoundCloud** *(Chrome, Edge, Firefox, Safari, Brave, Arc)* | ✅ | ✅ | ✅ | ✅ | ✅ *(SMTC artwork on Windows)* |
 | **Any Other App, Game, DAW, or Desktop Audio** | ✅ | ✅ | ✅ *(100% System Audio)* | Live uptime HUD | Procedural PS3 / PSP icon |
 | **External Turntable, Mixer, Synth, or Microphone** | ✅ | ✅ | ✅ *(Select `Microphone / Line-in`)* | Live uptime HUD | Procedural PS3 / PSP icon |
+| **Headless LAN Relay (`psvl --lan-relay`)** | ✅ | ✅ | ✅ *(Streams 60 Hz UDP `:5053` to TV)* | ✅ | ✅ *(Streams `64×64` cover art to TV)* |
 
 ### Audio & DAC Capabilities
 - **Strict System Audio vs. Microphone Isolation:**
   - **`Live: System Audio (Music / Desktop)`** *(default)* captures **only** pure digital desktop playback (macOS Core Audio Global Process Tap on macOS 14.2+; WASAPI output loopback on Windows). When you pause your music, visualisers drop cleanly to true silence — **it never falls back to your webcam, AirPods, or headset microphone**.
   - **`Live: Microphone / Line-in`** is available as a separate explicit input option when you want to visualise external hardware, vinyl turntables, DJ mixers, or room audio.
+  - **`Live: Network / TV LAN Sync (UDP :5053)`** lets a second desktop, laptop, or TV mirror another machine's 60 Hz audio analysis and Now Playing overlay across your local network.
 - **Audiophile DAC & Surround Compatibility:** Supports **16-bit, 24-bit, and 32-bit integer PCM** (`I16` / `U16` / `I32`), **32-bit & 64-bit float** (`F32` / `F64`), and unattenuated **stereo + 5.1 / 7.1 surround** mixdown.
   - *Tip for MusicBee / Foobar audiophile setups on Windows:* Keep your player output set to **DirectSound** or **WASAPI (Shared)** (the default) so Windows loopback can hear the mix; `WASAPI (Exclusive)` and `ASIO` bypass the OS audio engine entirely.
 - **Built-In Local Tag & Cover-Art Reader:** For standalone players like **MusicBee** and **VLC**, `psvl` includes a zero-dependency parser for **MP3 (`ID3v2` / `APIC`)**, **M4A / MP4 (`ilst` / `covr`, distinguishing `ALAC` vs `AAC`)**, **FLAC (`VORBIS_COMMENT` / `METADATA_BLOCK_PICTURE`)**, **DSD (`.dsf` / `.dff`)**, and album-folder artwork (`cover.jpg`, `folder.jpg`, `front.jpg`).
@@ -112,7 +149,7 @@ Every PSP visualiser runs through an authentic **`Rgba16Float` PSP-1000 / PSP-20
 
 ---
 
-## Keyboard Shortcuts
+## Desktop Keyboard Shortcuts
 
 | Key | Action |
 |---|---|
@@ -133,6 +170,7 @@ Every PSP visualiser runs through an authentic **`Rgba16Float` PSP-1000 / PSP-20
 
 ## Release History
 
+- **[`v1.2.0`](https://github.com/Lukabratzee/playstation-visual-lab/releases/tag/v1.2.0)** — Added universal **Android TV / Google TV (`arm64-v8a` + `armeabi-v7a`) `.apk`** for **Sony Bravia** TVs (Vulkan + OpenGL ES fallback, 10-foot remote Quick Settings OSD, zero surround-sound audio focus disruption, USB/TV microphone auto-selection, and TV `MediaSession` Now Playing HUD), plus **60 Hz Living-Room LAN Sync (`UDP :5053`)** (`--lan-broadcast` GUI toggle, `--source lan` receiver, and headless `psvl --lan-relay` daemon).
 - **[`v1.1.1`](https://github.com/Lukabratzee/playstation-visual-lab/releases/tag/v1.1.1)** — Added zero-plugin Windows **MusicBee** & desktop **VLC 3.x** detection (`EnumWindows` + WASAPI `IAudioSessionManager2` active-stream tracking), pure-Rust local tag & embedded/folder cover-art reader (`MP3`, `M4A/ALAC/AAC`, `FLAC`, `DSF/DSD`) for MusicBee and macOS/Windows VLC, and 24/32-bit integer (`I32`) + 5.1/7.1 surround audio capture support.
 - **[`v1.1.0`](https://github.com/Lukabratzee/playstation-visual-lab/releases/tag/v1.1.0)** — Overhauled **PS3 Gaia** with all 8 sweeping ~64-second RPCS3 orbital sequences & sun-elevation RSX grading, added the **`Rgba16Float` PSP-1000/2000 LCD Ghosting & Framebuffer Persistence** engine (`G`), upgraded **PSP Mode 4 Oscilloscope** to a real ~20-frame decaying phosphor web, and added falling orange peak-hold dots to **PSP Mode 2 Dot Spectrum**.
 - **[`v1.0.0`](https://github.com/Lukabratzee/playstation-visual-lab/releases/tag/v1.0.0)** — Initial cross-platform standalone macOS (Metal) & Windows (Vulkan/DX12) release with all 10 PS3 & PSP visualisers, zero-driver macOS Core Audio Process Tap & Windows WASAPI loopback strictly separated from microphone input, and switchable PS3 XMB & PSP 6.61 Now Playing overlays.
@@ -143,8 +181,9 @@ Every PSP visualiser runs through an authentic **`Rgba16Float` PSP-1000 / PSP-20
 
 ### Prerequisites
 - **Rust `1.91+`** via [`rustup`](https://rustup.rs/)
-  - **macOS:** Xcode Command Line Tools (`xcode-select --install`) + `ffmpeg` (used by `package-macos-dmg.sh` to composite the `.icns` app icon)
+  - **macOS:** Xcode Command Line Tools (`xcode-select --install`) + `ffmpeg` (used by packaging scripts to composite app icons & TV banners)
   - **Windows 10 / 11 (x64):** Rust MSVC toolchain (`x86_64-pc-windows-msvc`) with Visual Studio C++ Build Tools
+  - **Android TV (`.apk`):** OpenJDK 17+, Android SDK (`platforms;android-34`, `build-tools;34.0.0`, `ndk;27+`), and `rustup target add aarch64-linux-android armv7-linux-androideabi`
 
 ### Run, Test & Package
 ```sh
@@ -153,7 +192,7 @@ cd native
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 
-# Launch directly in release mode
+# Launch directly in release mode (or run headless 60 Hz TV LAN broadcaster with --lan-relay)
 cargo run --release -p psvl-app
 ```
 
@@ -161,6 +200,9 @@ cargo run --release -p psvl-app
 ```sh
 # macOS (.app bundle + drag-to-Applications .dmg in dist/)
 ./tools/package-macos-dmg.sh
+
+# Sony Bravia / Android TV (universal arm64-v8a + armeabi-v7a signed .apk in dist/)
+./tools/package-android-tv.sh
 ```
 ```powershell
 # Windows x64 (standalone single-file .exe + .zip in dist\)

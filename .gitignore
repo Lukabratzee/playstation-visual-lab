@@ -12,3 +12,5 @@ reference-captures/
 node_modules/
 target/
 dist/
+*.keystore
+*.jks

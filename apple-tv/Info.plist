@@ -16,12 +16,20 @@
     <string>PlayStation Visual Lab</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
+    <key>CFBundleSupportedPlatforms</key>
+    <array>
+        <string>AppleTVOS</string>
+    </array>
+    <key>DTPlatformName</key>
+    <string>appletvos</string>
+    <key>DTPlatformVersion</key>
+    <string>27.2</string>
+    <key>DTSDKName</key>
+    <string>appletvos27.2</string>
     <key>CFBundleShortVersionString</key>
     <string>1.2.0</string>
     <key>CFBundleVersion</key>
     <string>120</string>
-    <key>LSRequiresIPhoneOS</key>
-    <true/>
     <key>MinimumOSVersion</key>
     <string>17.0</string>
     <key>UIDeviceFamily</key>

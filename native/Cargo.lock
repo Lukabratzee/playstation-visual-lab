@@ -2095,6 +2095,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "psvl-tvos"
+version = "1.2.0"
+dependencies = [
+ "egui",
+ "egui-wgpu",
+ "image",
+ "pollster",
+ "psvl-audio-core",
+ "psvl-core",
+ "psvl-scenes",
+ "wgpu",
+]
+
+[[package]]
 name = "pxfm"
 version = "0.1.30"
 source = "registry+https://github.com/rust-lang/crates.io-index"

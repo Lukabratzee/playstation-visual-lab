@@ -5,7 +5,7 @@
 # Rust's own `core`.
 [workspace]
 resolver = "3" # MSRV-aware: picks dependency versions that build on `rust-version`.
-members = ["crates/core", "crates/audio-core", "crates/scenes", "crates/app", "crates/tv-android"]
+members = ["crates/core", "crates/audio-core", "crates/scenes", "crates/app", "crates/tv-android", "crates/tvos"]
 
 [workspace.package]
 version = "1.2.0"

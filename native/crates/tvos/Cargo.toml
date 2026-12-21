@@ -1,0 +1,22 @@
+[package]
+name = "psvl-tvos"
+description = "Apple TV (tvOS) native Metal visualiser static library (libpsvl_tvos.a)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "psvl_tvos"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+psvl-core.workspace = true
+psvl-audio-core.workspace = true
+psvl-scenes.workspace = true
+egui = "0.33.3"
+egui-wgpu = "0.33.3"
+wgpu = "27.0.1"
+pollster = "1.0.1"
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }

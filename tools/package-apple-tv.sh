@@ -45,6 +45,7 @@ mkdir -p "${APP_BUNDLE}" "${DIST_DIR}"
 echo "==> Compiling Swift tvOS Metal host app against AppleTVOS SDK..."
 xcrun --sdk appletvos swiftc \
   -O \
+  -parse-as-library \
   -target "arm64-apple-tvos${TVOS_DEPLOYMENT_TARGET}" \
   -sdk "${TVOS_SDK}" \
   -import-objc-header "${TVOS_DIR}/Sources/psvl_tvos.h" \

@@ -388,7 +388,7 @@ impl TvosController {
 
             painter.line_segment(
                 [Pos2::new(panel_rect.left() + pad, y), Pos2::new(panel_rect.right() - pad, y)],
-                Stroke::new(1.0, Color32::from_white_alpha(26)),
+                Stroke::new(1.0_f32, Color32::from_white_alpha(26)),
             );
             y += 10.0 * scale;
 

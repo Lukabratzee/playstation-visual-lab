@@ -153,7 +153,7 @@ fn draw_ps3_xmb(painter: &egui::Painter, canvas: Rect, info: &ResolvedInfo, icon
     painter.rect_stroke(
         tile_rect,
         CornerRadius::ZERO,
-        Stroke::new(1.0, Color32::from_white_alpha(36)),
+        Stroke::new(1.0_f32, Color32::from_white_alpha(36)),
         StrokeKind::Inside,
     );
 
@@ -259,7 +259,7 @@ fn draw_psp_661(painter: &egui::Painter, canvas: Rect, info: &ResolvedInfo, artw
     painter.rect_filled(top_rect, CornerRadius::ZERO, Color32::from_black_alpha(78));
     painter.line_segment(
         [Pos2::new(top_rect.left(), top_rect.bottom()), Pos2::new(top_rect.right(), top_rect.bottom())],
-        Stroke::new(1.0, Color32::from_white_alpha(28)),
+        Stroke::new(1.0_f32, Color32::from_white_alpha(28)),
     );
 
     let header_font = FontId::new(16.0 * scale, FontFamily::Proportional);
